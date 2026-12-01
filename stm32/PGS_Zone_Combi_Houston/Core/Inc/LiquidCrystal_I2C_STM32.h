@@ -108,6 +108,11 @@ public:
     size_t write(uint8_t value);
     uint8_t getRows(void);
 
+    /* I2C fault handling: after the first failed transfer every further LCD
+       write is skipped (no long timeouts) until the bus is recovered. */
+    bool hasFault(void) const { return _i2c_fault; }
+    void clearFault(void)     { _i2c_fault = false; }
+
 private:
     void init_priv();
     void send(uint8_t value, uint8_t mode);
@@ -124,7 +129,8 @@ private:
     uint8_t _cols;
     uint8_t _rows;
     uint8_t _backlightval = LCD_BACKLIGHT;
-    uint32_t _i2c_timeout = 100; // Default timeout in ms
+    uint32_t _i2c_timeout = 10;  // 1 byte @400kHz takes ~25us, 10ms is plenty
+    volatile bool _i2c_fault = false;
 
 
 };

@@ -13,6 +13,7 @@
 #include "HWprofile.h"
 
 extern LiquidCrystal_I2C lcd;
+extern char flg;	// 0 = main page header must be redrawn by LCD_Show()
 
 const char *MenuList[] =
 {
@@ -32,7 +33,7 @@ void LCD_ShowInitScreen(void)
 {
 
     lcd.setCursor(0,0);
-    lcd.print("   HOUSTON SYSTEM   ");
+    lcd.print("  HOUSTON SYSTEMS   ");
 
     lcd.setCursor(0,1);
     lcd.print("********************");
@@ -112,8 +113,19 @@ uint32_t SetV(uint32_t value,uint8_t disits,uint8_t dec_pos,LiquidCrystal_I2C &l
     while(1)
     {
         LCD_ShowDigits(lcd, DIS, blink, dec_pos);
-        /* wait for key press */
-        do { keystt = ReadKey(keystt); }
+        /* wait for key press (give up after MENU_IDLE_TIMEOUT_MS without a key) */
+        uint32_t idle_start = HAL_GetTick();
+        do
+        {
+            keystt = ReadKey(keystt);
+            if ((HAL_GetTick() - idle_start) >= MENU_IDLE_TIMEOUT_MS)
+            {
+                lcd.noBlink();
+                lcd.noCursor();
+                Menu_Timeout = 1;       /* caller leaves the menu without saving */
+                return value;
+            }
+        }
         while(keystt == K_RLS);
 
         switch(keystt)
@@ -236,6 +248,18 @@ int LCD_MenuSelect(
     }
 }
 
+/* If SetV() timed out: leave the menu (nothing saved) and go to the main page. */
+static bool Menu_Abort(void)
+{
+	if (!Menu_Timeout)
+		return false;
+	Menu_Timeout = 0;
+	DisMenu = MIAN_PAGE;
+	lcd.clear();
+	flg = 0;			// redraw HOUSTON SYSTEMS header on main page
+	return true;
+}
+
 void SetPSW(void)
 {
 unsigned int psw=0x0000;
@@ -243,13 +267,21 @@ unsigned int psw=0x0000;
 	lcd.setCursor(0,0);
 	lcd.print("   ENTER PASSWORD   ");
 	psw=SetV(0,4,0,lcd);
-	if(psw==PASSWORD) DisMenu=SET_ZONE_ID;
-	else{
-		DisMenu=MIAN_PAGE;
-		lcd.clear();
-		LCD_ShowInitScreen();
-	}
+	if (Menu_Abort()) return;
 	lcd.clear();
+	if(psw==PASSWORD)
+	{
+		DisMenu=SET_ZONE_ID;
+	}
+	else
+	{
+		lcd.setCursor(0,1);
+		lcd.print("   WRONG PASSWORD   ");
+		HAL_Delay(1500);
+		lcd.clear();
+		DisMenu=MIAN_PAGE;
+		flg=0;			// redraw HOUSTON SYSTEMS header on main page
+	}
 }
 
 void setZoneID(void)
@@ -259,6 +291,7 @@ void setZoneID(void)
 	lcd.setCursor(0,0);
 	lcd.print("   ENTER ZONE ID   ");
 	temp=SetV(Zone_ID,1,0,lcd);
+	if (Menu_Abort()) return;
 	if(temp<0)temp=0;
 	if(temp>9)temp=9;
 	if(temp!=Zone_ID)
@@ -276,6 +309,7 @@ void SetNumber_of_Display(void)
 	lcd.setCursor(0,0);
 	lcd.print(" NUMBER OF DISPLAY  ");
 	temp=SetV(Number_of_display,1,0,lcd);
+	if (Menu_Abort()) return;
 	if(temp<0)temp=0;
 	if(temp>9)temp=9;
 	if(temp!=Number_of_display)
@@ -294,6 +328,7 @@ void SetTotal_Sensor(void)
 	lcd.setCursor(0,0);
 	lcd.print(" TOTAL SENSOR  ");
 	temp=SetV(Total_Sensor,2,0,lcd);
+	if (Menu_Abort()) return;
 	if(temp<0)temp=0;
 	if(temp>99)temp=99;
 	if(temp!=Total_Sensor)
@@ -303,7 +338,7 @@ void SetTotal_Sensor(void)
 	}
 	DisMenu=MIAN_PAGE;
 	lcd.clear();
-	LCD_ShowInitScreen();
+	flg=0;			// redraw HOUSTON SYSTEMS header on main page
 }
 
 //void SetDisplay_Config(void)
@@ -357,7 +392,10 @@ void SetDisplay_Config(void)
         lcd.setCursor((20 - strlen(buf)) / 2, 0);
         lcd.print(buf);
 
-        Displays[i].id = SetV(Displays[i].id, 1, 0, lcd);
+        uint8_t v;
+        v = SetV(Displays[i].id, 1, 0, lcd);
+        if (Menu_Abort()) return;
+        Displays[i].id = v;
         if(Displays[i].id > 9) Displays[i].id = 9;
         AT24C512_WriteByte(0x10 + (i * 5) + 0, Displays[i].id);
 
@@ -367,7 +405,9 @@ void SetDisplay_Config(void)
         lcd.setCursor((20 - strlen(buf)) / 2, 0);
         lcd.print(buf);
 
-        Displays[i].mode = SetV(Displays[i].mode, 1, 0, lcd);
+        v = SetV(Displays[i].mode, 1, 0, lcd);
+        if (Menu_Abort()) return;
+        Displays[i].mode = v;
         if(Displays[i].mode > 4) Displays[i].mode = 4;
         AT24C512_WriteByte(0x10 + (i * 5) + 1, Displays[i].mode);
 
@@ -377,7 +417,9 @@ void SetDisplay_Config(void)
         lcd.setCursor((20 - strlen(buf)) / 2, 0);
         lcd.print(buf);
 
-        Displays[i].color = SetV(Displays[i].color, 1, 0, lcd);
+        v = SetV(Displays[i].color, 1, 0, lcd);
+        if (Menu_Abort()) return;
+        Displays[i].color = v;
         if(Displays[i].color < 1) Displays[i].color = 1;
         if(Displays[i].color > 3) Displays[i].color = 3;
         AT24C512_WriteByte(0x10 + (i * 5) + 2, Displays[i].color);
@@ -388,7 +430,9 @@ void SetDisplay_Config(void)
         lcd.setCursor((20 - strlen(buf)) / 2, 0);
         lcd.print(buf);
 
-        Displays[i].sensor_start = SetV(Displays[i].sensor_start, 2, 0, lcd);
+        v = SetV(Displays[i].sensor_start, 2, 0, lcd);
+        if (Menu_Abort()) return;
+        Displays[i].sensor_start = v;
         if(Displays[i].sensor_start > 99) Displays[i].sensor_start = 99;
         AT24C512_WriteByte(0x10 + (i * 5) + 3, Displays[i].sensor_start);
 
@@ -398,7 +442,9 @@ void SetDisplay_Config(void)
         lcd.setCursor((20 - strlen(buf)) / 2, 0);
         lcd.print(buf);
 
-        Displays[i].sensor_stop = SetV(Displays[i].sensor_stop, 2, 0, lcd);
+        v = SetV(Displays[i].sensor_stop, 2, 0, lcd);
+        if (Menu_Abort()) return;
+        Displays[i].sensor_stop = v;
         if(Displays[i].sensor_stop > 99) Displays[i].sensor_stop = 99;
         if(Displays[i].sensor_stop < Displays[i].sensor_start)
             Displays[i].sensor_stop = Displays[i].sensor_start;
