@@ -228,89 +228,80 @@ void LCD_Show(uint8_t TS,uint8_t TD,uint8_t TV,uint8_t TO,uint8_t EN,uint8_t DS)
 
 void Update_All_Displays(void)
 {
+    static uint32_t last_display_send_tick[10] = {0};
+    static uint16_t last_diseng_sent[10] = {0};
+    static uint8_t display_sent[10] = {0};
+    uint32_t now = HAL_GetTick();
     char txbuf[64];
 
-    for (uint8_t d = 0; d < Number_of_display; d++)
+    for (uint8_t d = 0; d < Number_of_display && d < 10; d++)
     {
         uint16_t eng = 0, diseng = 0, error = 0, nocom = 0;
 
-        /* Safety check */
-        if (Displays[d].sensor_stop > Total_Sensor)
+        if (Displays[d].sensor_start == 0 ||
+            Displays[d].sensor_stop > Total_Sensor ||
+            Displays[d].sensor_start > Displays[d].sensor_stop)
             continue;
 
-        /* Count sensors for this display */
-        for (uint8_t i = Displays[d].sensor_start-1;
-             i <= Displays[d].sensor_stop-1;
-             i++)
+        for (uint8_t i = Displays[d].sensor_start - 1;
+             i <= Displays[d].sensor_stop - 1; i++)
         {
             switch (sensors[i].data)
             {
-                case 0x01:
-                    eng++;
-                    break;
-
-                case 0x00:
-                    diseng++;
-                    break;
-
-                case 0x03:
-                    error++;
-                    break;
-
-                default:
-                    nocom++;
-                    break;
+                case 0x01: eng++; break;
+                case 0x00: diseng++; break;
+                case 0x03: error++; break;
+                default: nocom++; break;
             }
         }
 
-        /* Select mode string */
+        uint8_t slot = d;
+        uint8_t changed = (!display_sent[slot] || last_diseng_sent[slot] != diseng);
+        uint8_t refresh_due = (!display_sent[slot] ||
+                               (uint32_t)(now - last_display_send_tick[slot]) >= 10000U);
+        if (!changed && !refresh_due)
+            continue;
+
         const char *mode_str;
         switch (Displays[d].mode)
         {
+            case 0: mode_str = ""; break;
             case 1: mode_str = "#u#"; break;
             case 2: mode_str = "#d#"; break;
-            case 3: mode_str = "#r#"; break;
-            case 4: mode_str = "#l#"; break;
-            default: mode_str = "#u#"; break;
+            case 3: mode_str = "#l#"; break;
+            case 4: mode_str = "#r#"; break;
+            default: mode_str = ""; break;
         }
 
-        /* Select color char */
         char color_char = 'R';
         if (Displays[d].color == 2) color_char = 'G';
         else if (Displays[d].color == 3) color_char = 'B';
 
-
         char clearbuf[16];
+        snprintf(clearbuf, sizeof(clearbuf), "|C|%d|6|", Displays[d].id);
+        HAL_UART_Transmit(&huart2, (uint8_t *)clearbuf, strlen(clearbuf), 0xFFFF);
+        HAL_Delay(300);
 
-        /* ---------- CLEAR DISPLAY ---------- */
-        snprintf(clearbuf, sizeof(clearbuf),
-                 "|C|%d|6|",
-                 Displays[d].id);
+        if (Displays[d].mode == 0)
+        {
+            snprintf(txbuf, sizeof(txbuf), "|C|%d|4|1|28-0-%03u|",
+                     Displays[d].id, (unsigned int)diseng);
+        }
+        else
+        {
+            snprintf(txbuf, sizeof(txbuf), "|C|%d|4|1|28-0-%s%c%02u|",
+                     Displays[d].id, mode_str, color_char, (unsigned int)diseng);
+        }
 
-        HAL_UART_Transmit(&huart2,
-                          (uint8_t *)clearbuf,
-                          strlen(clearbuf),
-                          0xFFFF);
+        HAL_UART_Transmit(&huart2, (uint8_t *)txbuf, strlen(txbuf), 0xFFFF);
+        HAL_Delay(20);
 
-        HAL_Delay(300);   // small clear delay
-
-        /* Build display command (DISENG only) */
-        snprintf(txbuf, sizeof(txbuf),
-                 "|C|%d|4|1|28-0-%s%c%d|",
-                 Displays[d].id,
-                 mode_str,
-                 color_char,
-                 diseng);
-
-        /* Send to display UART */
-        HAL_UART_Transmit(&huart2,
-                          (uint8_t *)txbuf,
-                          strlen(txbuf),
-                          0xFFFF);
-
-        HAL_Delay(20);   // small gap between displays
+        last_diseng_sent[slot] = diseng;
+        last_display_send_tick[slot] = HAL_GetTick();
+        display_sent[slot] = 1;
     }
 }
+
 void Make_Zone_Responce(UART_HandleTypeDef *huart,uint8_t zone_id,uint8_t total,SensorData *sensors,uint8_t diseng,uint8_t eng,uint8_t error,uint8_t nocom )
 {
 //    uint8_t buff[64];

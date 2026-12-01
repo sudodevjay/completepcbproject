@@ -27,6 +27,7 @@ unsigned char ReadKey(unsigned char LastState)
     unsigned char Fkey, Skey;
     unsigned char SttKey = LastState;
 
+    WDT_KICK();                // every key wait loop (menus) passes through here
     Fkey = ReadKeyStt();
     HAL_Delay(1);              // debounce delay (same spirit as old code)
     Skey = ReadKeyStt();
@@ -57,7 +58,10 @@ void keyprocess(void)
                 break;
             case K_ENT:
                 KEY.Flag.Wait4KRLS = 1;   // wait for release
-                if(DisMenu==MIAN_PAGE) DisMenu=ENTER_PASSWORD;
+                /* Open the menu only for a real press: ENTER must still be
+                   held after 50 ms, so a noise spike cannot open it. */
+                HAL_Delay(50);
+                if(DisMenu==MIAN_PAGE && ReadKeyStt()==K_ENT) DisMenu=ENTER_PASSWORD;
                 do { keystt = ReadKey(keystt); }
                        while(keystt != K_RLS);
                 break;

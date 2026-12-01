@@ -27,7 +27,8 @@ LiquidCrystal_I2C::LiquidCrystal_I2C(I2C_HandleTypeDef* hi2c, uint8_t lcd_Addr, 
   _cols = lcd_cols;
   _rows = lcd_rows;
   _backlightval = LCD_BACKLIGHT;
-  _i2c_timeout = 100; // default timeout ms
+  _i2c_timeout = 10;  // default timeout ms
+  _i2c_fault = false;
   _displayfunction = LCD_4BITMODE | LCD_5x8DOTS;
 }
 
@@ -171,8 +172,11 @@ void LiquidCrystal_I2C::expanderWrite(uint8_t data)
 {
   uint8_t buf[1];
   buf[0] = data;
+  if (_i2c_fault)
+    return;   // bus is faulty: skip instead of waiting on every byte
   // HAL expects 8-bit address (7-bit << 1)
-  HAL_I2C_Master_Transmit(_hi2c, (uint16_t)(_Addr << 1), buf, 1,_i2c_timeout);//
+  if (HAL_I2C_Master_Transmit(_hi2c, (uint16_t)(_Addr << 1), buf, 1,_i2c_timeout) != HAL_OK)
+    _i2c_fault = true;
 //  HAL_I2C_Master_Transmit_IT(_hi2c, (uint16_t)(_Addr << 1), buf, 1);
 }
 

@@ -1,0 +1,6 @@
+dependencies:
+  idf: ">=6.0"
+  espressif/w5500: "*"
+  espressif/mqtt: "*"
+  espressif/cjson: "*"
+  espressif/qrcode: "*"

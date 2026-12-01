@@ -79,17 +79,22 @@ volatile uint32_t Master_Total_Engaged = 0;
 volatile uint32_t Master_Total_Faulty  = 0;
 volatile uint32_t Master_Total_NoComm  = 0;
 char timer1=0,timer2=0;
+volatile uint8_t scan_pause = 0;
 static uint32_t last_update = 0;
+static uint32_t last_display_refresh = 0;
+static uint8_t display_refresh_pending = 1;
 char flg=0;
 
 typedef struct
 {
     uint8_t ID;
-    uint8_t data;
-}FloorDisplay_t;
+    uint16_t vacant;
+    uint16_t engaged;
+    uint16_t faulty;
+    uint16_t nocomm;
+} FloorStats_t;
 
-FloorDisplay_t Floor_display[10];   // size according to max floors
-FloorDisplay_t Floor_display_Copy[50];
+FloorStats_t Floor_stats[100];
 //char flg=0;
 
 /* USER CODE END PV */
@@ -125,7 +130,8 @@ void DWT_Init(void)
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 }
 
-void LCD_Show(uint8_t TZ,uint8_t TD,uint8_t TV,uint8_t TO,uint8_t EN,uint8_t DS)
+void LCD_Show(uint8_t TZ, uint8_t TD, uint32_t TV, uint32_t TO,
+              uint32_t NC, uint32_t DS)
 {
     char buf[21];
 
@@ -144,16 +150,21 @@ void LCD_Show(uint8_t TZ,uint8_t TD,uint8_t TV,uint8_t TO,uint8_t EN,uint8_t DS)
 
     /* -------- Line 3 -------- */
     lcd.setCursor(0, 2);
+    lcd.print("                    ");
+    lcd.setCursor(0, 2);
     snprintf(buf, sizeof(buf),
-             "TF=%02d TD=%02d TV=%02d ",
-             TZ, TD, TV);
+             "TF=%02u TD=%02u TV=%02lu",
+             (unsigned int)TZ, (unsigned int)TD, (unsigned long)TV);
     lcd.print(buf);
 
     /* -------- Line 4 -------- */
     lcd.setCursor(0, 3);
+    lcd.print("                    ");
+    lcd.setCursor(0, 3);
     snprintf(buf, sizeof(buf),
-             "TO=%02d E/N=%02d DS=%02d",
-             TO, EN, DS);
+             "TO=%02lu NC=%02lu DS=%02lu",
+             (unsigned long)TO, (unsigned long)NC,
+             (unsigned long)DS);
     lcd.print(buf);
 }
 
@@ -213,65 +224,73 @@ void LCD_Show(uint8_t TZ,uint8_t TD,uint8_t TV,uint8_t TO,uint8_t EN,uint8_t DS)
 //		}
 //	}
 //}
-void Update_All_Displays(void)
+void Update_All_Displays(uint32_t vacant_total)
 {
     char txbuf[64];
     char clearbuf[16];
 
-    for (uint8_t d = 0; d < Number_of_Display; d++)
+    for (uint8_t d = 0; d < Number_of_Display && d < MAX_DISPLAY; d++)
     {
-        uint8_t floor_id = Displays[d].id;
+        uint8_t display_id = Displays[d].id;
 
-        /* Check if data changed */
-        if (Floor_display_Copy[floor_id-1].data != Floor_display[floor_id-1].data)
+        if (display_id == 0 || display_id > 9)
+            continue;
+
+        /* ---------- SELECT MODE ---------- */
+        const char *mode_str;
+        switch (Displays[d].mode)
         {
-            /* Update copy */
-            Floor_display_Copy[floor_id-1].data = Floor_display[floor_id-1].data;
+            case 0: mode_str = ""; break;
+            case 1: mode_str = "#u#"; break;
+            case 2: mode_str = "#d#"; break;
+            case 3: mode_str = "#l#"; break;
+            case 4: mode_str = "#r#"; break;
+            default: mode_str = ""; break;
+        }
 
-            /* ---------- SELECT MODE ---------- */
-            const char *mode_str;
-            switch (Displays[d].mode)
-            {
-                case 1: mode_str = "#u#"; break;
-                case 2: mode_str = "#d#"; break;
-                case 3: mode_str = "#r#"; break;
-                case 4: mode_str = "#l#"; break;
-                default: mode_str = "#u#"; break;
-            }
+        /* ---------- SELECT COLOR ---------- */
+        char color_char = 'R';
+        if (Displays[d].color == 2) color_char = 'G';
+        else if (Displays[d].color == 3) color_char = 'B';
 
-            /* ---------- SELECT COLOR ---------- */
-            char color_char = 'R';
-            if (Displays[d].color == 2) color_char = 'G';
-            else if (Displays[d].color == 3) color_char = 'B';
+        /* ---------- CLEAR DISPLAY ---------- */
+        snprintf(clearbuf, sizeof(clearbuf),
+                 "|C|%d|6|",
+                 display_id);
 
-            /* ---------- CLEAR DISPLAY ---------- */
-            snprintf(clearbuf, sizeof(clearbuf),
-                     "|C|%d|6|",
-                     Displays[d].id);
+        HAL_UART_Transmit(&huart2,
+                          (uint8_t *)clearbuf,
+                          strlen(clearbuf),
+                          0xFFFF);
 
-            HAL_UART_Transmit(&huart2,
-                              (uint8_t *)clearbuf,
-                              strlen(clearbuf),
-                              0xFFFF);
+        HAL_Delay(300);
 
-            HAL_Delay(300);
-
-            /* ---------- BUILD DISPLAY COMMAND ---------- */
+        /* ---------- BUILD DISPLAY COMMAND ---------- */
+        if (Displays[d].mode == 0)
+        {
+            /* Plain numeric text: omit both the arrow token and color letter. */
             snprintf(txbuf, sizeof(txbuf),
-                     "|C|%d|4|1|28-0-%s%c%u|",
-                     Displays[d].id,
+                     "|C|%d|4|1|28-0-%03u|",
+                     display_id,
+                     (unsigned int)vacant_total);
+        }
+        else
+        {
+            snprintf(txbuf, sizeof(txbuf),
+                     "|C|%d|4|1|28-0-%s%c%02u|",
+                     display_id,
                      mode_str,
                      color_char,
-                     Floor_display[floor_id-1].data);
-
-            /* ---------- SEND ---------- */
-            HAL_UART_Transmit(&huart2,
-                              (uint8_t *)txbuf,
-                              strlen(txbuf),
-                              0xFFFF);
-
-            HAL_Delay(20);
+                     (unsigned int)vacant_total);
         }
+
+        /* ---------- SEND ---------- */
+        HAL_UART_Transmit(&huart2,
+                          (uint8_t *)txbuf,
+                          strlen(txbuf),
+                          0xFFFF);
+
+        HAL_Delay(20);
     }
 }
 void Zone_Request_Task(void)
@@ -475,11 +494,36 @@ int main(void)
 	  }
 	  else
 	  {
-//		  LCD_Show(uint8_t TZ,uint8_t TD,uint8_t TV,uint8_t TO,uint8_t EN,uint8_t DS)
-		  LCD_Show(Total_Floor, Number_of_Display, Master_Total_Vacant, Master_Total_Engaged, Master_Total_Faulty+Master_Total_NoComm,Master_Total_Vacant+Master_Total_Faulty+Master_Total_NoComm);
-	      Update_All_Displays();
 	      Build_Master_Response();
 	      Flush_All_Data();
+	  }
+
+	  /* Refresh from the latest received floor snapshots, even mid-scan. */
+	  if (display_refresh_pending ||
+	      (HAL_GetTick() - last_display_refresh >= 10000U))
+	  {
+	      uint32_t total_vacant = 0;
+	      uint32_t total_engaged = 0;
+	      uint32_t total_faulty = 0;
+	      uint32_t total_nocomm = 0;
+
+	      for (uint8_t floor = 0; floor < Total_Floor && floor < 100; floor++)
+	      {
+	          if (Floor_stats[floor].ID == (uint8_t)(floor + 1))
+	          {
+	              total_vacant += Floor_stats[floor].vacant;
+	              total_engaged += Floor_stats[floor].engaged;
+	              total_faulty += Floor_stats[floor].faulty;
+	              total_nocomm += Floor_stats[floor].nocomm;
+	          }
+	      }
+
+	      LCD_Show(Total_Floor, Number_of_Display, total_vacant,
+	               total_engaged, total_nocomm,
+	               total_vacant + total_faulty + total_nocomm);
+      Update_All_Displays(total_vacant);
+	      last_display_refresh = HAL_GetTick();
+	      display_refresh_pending = 0;
 	  }
 //	if( FL.Flag.Master_request)
 //	{
@@ -848,23 +892,28 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 	    {
 	        uint16_t len = Size;
 
-	        if ((len > 8) &&
+            if ((len >= 12) &&
 	            (Zone_rx[0] == 0xDE) &&
 			     Zone_rx[1]==Current_Floor&&
 	            (Zone_rx[len - 1] == 0xE9))
 	        {
-	            /* Copy entire valid response */
-	            memcpy(&Master_tx[Master_tx_idx], Zone_rx, len);
-	            Master_tx_idx += len;
+            /* Preserve zone data only when it fits in the master response buffer. */
+            if ((uint32_t)Master_tx_idx + len <= MASTER_TX_SIZE)
+            {
+                memcpy(&Master_tx[Master_tx_idx], Zone_rx, len);
+                Master_tx_idx += len;
+            }
 
 	            /* Extract floor totals */
-	            uint8_t total_Floor = Zone_rx[2];
-	            uint16_t idx = 3 + total_Floor;
-	            /* Extract totals */
-				uint8_t vacant  = Zone_rx[len - 5];
-				uint8_t engaged = Zone_rx[len - 4];
-				uint8_t faulty  = Zone_rx[len - 3];
-				uint8_t nocomm  = Zone_rx[len - 2];
+				/* Floor sends each total as little-endian uint16, before 0xE9. */
+				uint16_t vacant  = (uint16_t)Zone_rx[len - 9] |
+				                   ((uint16_t)Zone_rx[len - 8] << 8);
+				uint16_t engaged = (uint16_t)Zone_rx[len - 7] |
+				                   ((uint16_t)Zone_rx[len - 6] << 8);
+				uint16_t faulty  = (uint16_t)Zone_rx[len - 5] |
+				                   ((uint16_t)Zone_rx[len - 4] << 8);
+				uint16_t nocomm  = (uint16_t)Zone_rx[len - 3] |
+				                   ((uint16_t)Zone_rx[len - 2] << 8);
 
 				Master_Total_Vacant  += vacant;
 				Master_Total_Engaged += engaged;
@@ -872,14 +921,22 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 				Master_Total_NoComm  += nocomm;
 
 				/* Store floor display data */
-				Floor_display[Current_Floor - 1].ID   = Current_Floor;
-				Floor_display[Current_Floor - 1].data = vacant;
+				if (Current_Floor >= 1 && Current_Floor <= 100)
+				{
+				    Floor_stats[Current_Floor - 1].ID = Current_Floor;
+				    Floor_stats[Current_Floor - 1].vacant = vacant;
+				    Floor_stats[Current_Floor - 1].engaged = engaged;
+				    Floor_stats[Current_Floor - 1].faulty = faulty;
+				    Floor_stats[Current_Floor - 1].nocomm = nocomm;
+				}
 	            FL.Flag.Zone_request=1;
 	            timer1=0;
 	            Current_Floor++;
 				if (Current_Floor > Total_Floor){
 					Current_Floor = 1;
 					FL.Flag.Display_request=1;
+					scan_pause = 1;
+					FL.Flag.Zone_request = 0;
 				}
 	        }
 
@@ -904,15 +961,28 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim)
 {
 	//	timer2++;
 	if(!FL.Flag.Zone_request)timer1++;
-	if (timer1>10)			//Every 1 sec intrrupt////
+	if (timer1>=10)			// 10 second response timeout / scan interval
 	{
 		timer1 = 0;
-		Current_Floor++;
-		if (Current_Floor > Total_Floor){
-			Current_Floor = 1;
-			FL.Flag.Display_request=1;
+		if (scan_pause)
+		{
+			scan_pause = 0;
+			FL.Flag.Zone_request = 1; // start next scan after 10 seconds
 		}
-		FL.Flag.Zone_request=1; //time out zone request
+		else
+		{
+			Current_Floor++;
+			if (Current_Floor > Total_Floor)
+			{
+				Current_Floor = 1;
+				FL.Flag.Display_request = 1;
+				scan_pause = 1;
+			}
+			else
+			{
+				FL.Flag.Zone_request = 1; // continue to next floor after timeout
+			}
+		}
 	}
 }
 /* USER CODE END 4 */

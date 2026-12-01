@@ -75,11 +75,12 @@ const char* mode_to_str(uint8_t mode)
 {
     switch (mode)
     {
+        case 0: return "";
         case 1: return "#u#";
         case 2: return "#d#";
-        case 3: return "#r#";
-        case 4: return "#l#";
-        default: return "#u#";
+        case 3: return "#l#";
+        case 4: return "#r#";
+        default: return "";
     }
 }
 char color_to_char(uint8_t color)

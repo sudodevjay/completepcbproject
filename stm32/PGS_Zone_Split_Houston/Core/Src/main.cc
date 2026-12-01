@@ -81,11 +81,31 @@ unsigned char RxData6[MAX_DATA_LEN] = {};
 unsigned char RxData[20] = {};
 unsigned char Zone_rx[20] = {};
 unsigned char Zone_tx[250] = {};
+volatile uint32_t Zone_Request_Count = 0;
+volatile uint32_t Zone_Reply_Count = 0;
+volatile uint32_t Zone_Reply_Error_Count = 0;
+volatile uint32_t Zone_Rx_Error_Count = 0;
+volatile uint32_t Zone_Rx_Rearm_Fail_Count = 0;
+volatile uint16_t Zone_Reply_Last_Length = 0;
+uint8_t Zone_Request_Last[7] = {};
+uint8_t Zone_Reply_Last[128] = {};
+volatile uint32_t Sensor_Tx_Packet_Count = 0;
+volatile uint32_t Sensor_Tx_Error_Count = 0;
+volatile uint32_t Sensor_Rx_Event_Count = 0;
+volatile uint32_t Sensor_Rx_F5_Packet_Count = 0;
+volatile uint32_t Sensor_Parsed_Frame_Count = 0;
+volatile uint32_t Sensor_Rx_Error_Count = 0;
+volatile uint16_t Sensor_Tx_Last_Length = 0;
+volatile uint16_t Sensor_Rx_Last_Length = 0;
+volatile uint8_t Sensor_Parsed_Last_ID = 0;
+volatile uint8_t Sensor_Parsed_Last_Status = 0;
+uint8_t Sensor_Tx_Last[5] = {};
+uint8_t Sensor_Rx_Last[20] = {};
 volatile uint16_t rx6_wr  = 0;   // write index (rolls)
 volatile uint16_t rx6_len = 0;   // last packet length
 
 char device_id=0,sensor_index=0;
-char timer1=0,flag1=0,timer2=0,flag2=0;
+volatile char timer1=0,flag1=0,timer2=0,flag2=0;	/* changed in TIM3 interrupt */
 int eng = 0;
 int diseng = 0;
 int error = 0;
@@ -93,6 +113,8 @@ int nocom = 0;
 int total=0;
 
 char flg=0;
+static uint8_t zone_request_frame[7] = {};
+static uint8_t zone_request_frame_len = 0;
 
 /* USER CODE END PV */
 
@@ -126,6 +148,68 @@ void DWT_Init(void)
     // Enable the cycle counter
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 }
+/* Independent watchdog: LSI ~32 kHz / 64 = 500 Hz, reload 2500 → ~5 s
+   (3.4–9 s over LSI tolerance). If the firmware ever gets stuck, the MCU
+   resets itself and continues. Frozen while the debugger halts the CPU. */
+static void Watchdog_Start(void)
+{
+    DBGMCU->APB1FZ |= DBGMCU_APB1_FZ_DBG_IWDG_STOP;
+    IWDG->KR  = 0x5555U;        /* unlock PR/RLR */
+    IWDG->PR  = 4U;             /* prescaler /64 */
+    IWDG->RLR = 2500U;
+    IWDG->KR  = 0xAAAAU;        /* reload */
+    IWDG->KR  = 0xCCCCU;        /* start */
+}
+
+/* LCD I2C bus recovery (STM32F4 I2C can stay BUSY after noise on the cable).
+   Free the bus with 9 SCL clocks + STOP, re-init I2C1 and the LCD. */
+static void LCD_I2C_Recover(void)
+{
+    static uint32_t last_try = 0;
+    if (!lcd.hasFault())
+        return;
+    if ((HAL_GetTick() - last_try) < 5000U)   /* retry at most every 5 s */
+        return;
+    last_try = HAL_GetTick();
+
+    HAL_I2C_DeInit(&hi2c1);
+
+    GPIO_InitTypeDef g = {0};
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6 | GPIO_PIN_7, GPIO_PIN_SET);
+    g.Pin   = GPIO_PIN_6 | GPIO_PIN_7;      /* PB6 = SCL, PB7 = SDA */
+    g.Mode  = GPIO_MODE_OUTPUT_OD;
+    g.Pull  = GPIO_PULLUP;
+    g.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOB, &g);
+
+    for (uint8_t i = 0; i < 9; i++)         /* clock out a stuck slave */
+    {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_RESET);
+        for (volatile uint32_t d = 0; d < 200; d++);
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_SET);
+        for (volatile uint32_t d = 0; d < 200; d++);
+    }
+    /* STOP condition: SDA low → high while SCL high */
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_RESET);
+    for (volatile uint32_t d = 0; d < 200; d++);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_SET);
+    for (volatile uint32_t d = 0; d < 200; d++);
+
+    /* Reset the I2C peripheral itself, then normal init (restores AF pins) */
+    __HAL_RCC_I2C1_FORCE_RESET();
+    __HAL_RCC_I2C1_RELEASE_RESET();
+    hi2c1.State = HAL_I2C_STATE_RESET;
+    if (HAL_I2C_Init(&hi2c1) != HAL_OK)
+        return;                              /* stays faulty, retry later */
+
+    WDT_KICK();
+    lcd.clearFault();
+    lcd.begin(20, 4);
+    lcd.backlight();
+    flg = 0;                                 /* redraw header */
+}
+
 uint16_t calculate_diseng(uint8_t start, uint8_t stop)
 {
     uint16_t cnt = 0;
@@ -153,6 +237,22 @@ void build_tx_packet(uint8_t device_id)
     txbuffer[3] = sum;      // Checksum as END byte
 }
 
+static void Send_Sensor_Command(const uint8_t *packet, uint16_t length)
+{
+    uint16_t saved_length = length;
+    if (saved_length > sizeof(Sensor_Tx_Last))
+        saved_length = sizeof(Sensor_Tx_Last);
+
+    memset(Sensor_Tx_Last, 0, sizeof(Sensor_Tx_Last));
+    memcpy(Sensor_Tx_Last, packet, saved_length);
+    Sensor_Tx_Last_Length = length;
+
+    if (HAL_UART_Transmit(&huart4, (uint8_t *)packet, length, 0xFFFF) == HAL_OK)
+        Sensor_Tx_Packet_Count++;
+    else
+        Sensor_Tx_Error_Count++;
+}
+
 /*This Function will send request to max sensor */
 void send_scan_to_all_devices()
 {
@@ -163,36 +263,38 @@ void send_scan_to_all_devices()
 
 	while (1)
 	{
-	    HAL_UART_Transmit(&huart4, txbuf1, sizeof(txbuf1), 0xFFFF);
+	    WDT_KICK();
+	    Send_Sensor_Command(txbuf1, sizeof(txbuf1));
 	    HAL_Delay(25);
 
-	    HAL_UART_Transmit(&huart4, txbuf2, sizeof(txbuf2), 0xFFFF);
+	    Send_Sensor_Command(txbuf2, sizeof(txbuf2));
 	    HAL_Delay(25);
 
-	    HAL_UART_Transmit(&huart4, txbuf3, sizeof(txbuf3), 0xFFFF);
+	    Send_Sensor_Command(txbuf3, sizeof(txbuf3));
 	    HAL_Delay(25);
 
-	    HAL_UART_Transmit(&huart4, txbuf4, sizeof(txbuf4), 0xFFFF);
+	    Send_Sensor_Command(txbuf4, sizeof(txbuf4));
 	    HAL_Delay(25);
 
-	    HAL_UART_Transmit(&huart4, txbuf1, sizeof(txbuf1), 0xFFFF);
+	    Send_Sensor_Command(txbuf1, sizeof(txbuf1));
 		HAL_Delay(25);
 
-		HAL_UART_Transmit(&huart4, txbuf2, sizeof(txbuf2), 0xFFFF);
+		Send_Sensor_Command(txbuf2, sizeof(txbuf2));
 		HAL_Delay(25);
 
-		HAL_UART_Transmit(&huart4, txbuf3, sizeof(txbuf3), 0xFFFF);
+		Send_Sensor_Command(txbuf3, sizeof(txbuf3));
 		HAL_Delay(25);
 
-		HAL_UART_Transmit(&huart4, txbuf4, sizeof(txbuf4), 0xFFFF);
+		Send_Sensor_Command(txbuf4, sizeof(txbuf4));
 		HAL_Delay(25);
 	    break;
 	}
 
     for ( device_id = 1; device_id <= Total_Sensor; device_id++)
     {
+        WDT_KICK();
         build_tx_packet(device_id);
-        HAL_UART_Transmit(&huart4, txbuffer, sizeof(txbuffer),0xFFFF);
+        Send_Sensor_Command(txbuffer, sizeof(txbuffer));
         HAL_Delay(25);  // small delay to avoid UART overlapping (adjust as needed)
     }
    timer2=0;
@@ -230,17 +332,19 @@ void LCD_Show(uint8_t TS,uint8_t TD,uint8_t TV,uint8_t TO,uint8_t EN,uint8_t DS)
 {
     char buf[21];
 
-    if (DWT_ELAPSED(last_update) > 1000) // 1s update
+    /* Never draw over a settings screen. */
+    if (DisMenu != MIAN_PAGE)
+        return;
+
+    /* Header is redrawn whenever a menu/settings screen cleared the LCD (flg = 0). */
+    if (flg == 0)
     {
-        if (flg == 0)
-        {
-            lcd.clear();
-            lcd.setCursor(0, 0);
-            lcd.print("  HOUSTON SYSTEMS   ");
-            lcd.setCursor(0, 1);
-            lcd.print("********************");
-            flg = 1;
-        }
+        lcd.clear();
+        lcd.setCursor(0, 0);
+        lcd.print("  HOUSTON SYSTEMS   ");
+        lcd.setCursor(0, 1);
+        lcd.print("********************");
+        flg = 1;
     }
 
     /* -------- Line 3 -------- */
@@ -262,91 +366,84 @@ void Update_All_Displays(void)
 {
     char txbuf[64];
 
-    for (uint8_t d = 0; d < Number_of_display; d++)
+    for (uint8_t d = 0; d < Number_of_display && d < MAX_DISPLAY; d++)
     {
-        uint16_t eng = 0, diseng = 0, error = 0, nocom = 0;
+        uint16_t diseng = 0;
+        WDT_KICK();
 
-        /* Safety check */
-        if (Displays[d].sensor_stop > Total_Sensor)
-            continue;
+        /* Sensor ID range for this display (start 0 = sensor ID 1).
+           Stop is clamped to Total_Sensor instead of skipping the display,
+           otherwise the display never gets updated and keeps showing 00. */
+        uint8_t id_start = (Displays[d].sensor_start == 0) ? 1 : Displays[d].sensor_start;
+        uint8_t id_stop  = Displays[d].sensor_stop;
+        if (id_stop > (uint8_t)Total_Sensor)
+            id_stop = (uint8_t)Total_Sensor;
 
-        /* Count sensors for this display */
-        for (uint8_t i = Displays[d].sensor_start-1;
-             i <= Displays[d].sensor_stop-1;
-             i++)
+        /* Count vacant (0x02) sensors by their real device ID, not by the
+           order in which the replies arrived in sensors[]. */
+        if (id_stop >= id_start)
         {
-            switch (sensors[i].data)
+            for (uint8_t i = 0; i < (uint8_t)Total_Sensor && i < MAX_SENSORS; i++)
             {
-                case 0x01:
-                    eng++;
-                    break;
-
-                case 0x02:
+                if (sensors[i].device_id >= id_start &&
+                    sensors[i].device_id <= id_stop &&
+                    sensors[i].data == 0x02)
                     diseng++;
-                    break;
-
-                case 0x03:
-                    error++;
-                    break;
-
-                default:
-                    nocom++;
-                    break;
             }
         }
 
-        /* Select mode string */
         const char *mode_str;
         switch (Displays[d].mode)
         {
+            case 0: mode_str = ""; break;
             case 1: mode_str = "#u#"; break;
             case 2: mode_str = "#d#"; break;
-            case 3: mode_str = "#r#"; break;
-            case 4: mode_str = "#l#"; break;
-            default: mode_str = "#u#"; break;
+            case 3: mode_str = "#l#"; break;
+            case 4: mode_str = "#r#"; break;
+            default: mode_str = ""; break;
         }
 
-        /* Select color char */
         char color_char = 'R';
         if (Displays[d].color == 2) color_char = 'G';
         else if (Displays[d].color == 3) color_char = 'B';
 
-
         char clearbuf[16];
+        snprintf(clearbuf, sizeof(clearbuf), "|C|%d|6|", Displays[d].id);
+        HAL_UART_Transmit(&huart2, (uint8_t *)clearbuf, strlen(clearbuf), 0xFFFF);
+        HAL_Delay(300);
 
-        /* ---------- CLEAR DISPLAY ---------- */
-        snprintf(clearbuf, sizeof(clearbuf),
-                 "|C|%d|6|",
-                 Displays[d].id);
+        if (Displays[d].mode == 0)
+        {
+            snprintf(txbuf, sizeof(txbuf), "|C|%d|4|1|28-0-%03lu|",
+                     Displays[d].id, (unsigned long)diseng);
+        }
+        else
+        {
+            /* Arrow + 2 digits fits the panel (same as Zone Combi).
+               With 3 digits the last digit was cut off -> "00" instead of "001". */
+            snprintf(txbuf, sizeof(txbuf), "|C|%d|4|1|28-0-%s%c%02lu|",
+                     Displays[d].id, mode_str, color_char, (unsigned long)diseng);
+        }
 
-        HAL_UART_Transmit(&huart2,
-                          (uint8_t *)clearbuf,
-                          strlen(clearbuf),
-                          0xFFFF);
+        HAL_UART_Transmit(&huart2, (uint8_t *)txbuf, strlen(txbuf), 0xFFFF);
+        HAL_Delay(20);
 
-        HAL_Delay(300);   // small clear delay
-
-        /* Build display command (DISENG only) */
-        snprintf(txbuf, sizeof(txbuf),
-                 "|C|%d|4|1|28-0-%s%c%d|",
-                 Displays[d].id,
-                 mode_str,
-                 color_char,
-                 diseng);
-
-        /* Send to display UART */
-        HAL_UART_Transmit(&huart2,
-                          (uint8_t *)txbuf,
-                          strlen(txbuf),
-                          0xFFFF);
-
-        HAL_Delay(20);   // small gap between displays
     }
 }
-void Send_Zone_Reply(UART_HandleTypeDef *huart,uint8_t zone_id,uint8_t total,SensorData *sensors,uint8_t diseng,uint8_t eng,uint8_t error,uint8_t nocom )
+
+/* Reply packet built after every completed sensor scan. It is sent as soon as
+   the floor asks for it, instead of waiting for the next scan (3-6 s late). */
+static uint8_t  Zone_Reply_Cache[128];
+static uint16_t Zone_Reply_Cache_Len = 0;
+static uint32_t Zone_Reply_Cache_Tick = 0;
+/* A normal scan cycle is ~3-6 s. If no scan finished for this long, the cached
+   data is old: do not send it (floor then marks the zone NC after 3 misses). */
+#define ZONE_CACHE_MAX_AGE_MS   20000U
+
+static void Build_Zone_Reply(uint8_t zone_id,uint8_t total,SensorData *sensors,uint8_t diseng,uint8_t eng,uint8_t error,uint8_t nocom )
 {
-    uint8_t buff[64];
-    uint8_t idx = 0;
+    uint8_t *buff = Zone_Reply_Cache;
+    uint16_t idx = 0;
 
     /* Header */
     buff[idx++] = 0xAA;
@@ -382,8 +479,25 @@ void Send_Zone_Reply(UART_HandleTypeDef *huart,uint8_t zone_id,uint8_t total,Sen
     buff[idx++] = nocom;
     buff[idx++] = 0x55;
 
-    /* Transmit */
-    HAL_UART_Transmit(huart, buff, idx, 0xFFFF);
+    Zone_Reply_Cache_Len = idx;
+    Zone_Reply_Cache_Tick = HAL_GetTick();
+}
+
+/* Send the last completed scan to the floor if it has asked for it. */
+static void Zone_Reply_Task(void)
+{
+    if (!FL.Flag.DATA_REQUEST || Zone_Reply_Cache_Len == 0)
+        return;                     /* no request, or first scan not finished yet */
+
+    FL.Flag.DATA_REQUEST = 0;
+    if ((HAL_GetTick() - Zone_Reply_Cache_Tick) > ZONE_CACHE_MAX_AGE_MS)
+        return;                     /* scan stopped: never send stale data */
+    memcpy(Zone_Reply_Last, Zone_Reply_Cache, Zone_Reply_Cache_Len);
+    Zone_Reply_Last_Length = Zone_Reply_Cache_Len;
+    if (HAL_UART_Transmit(&huart1, Zone_Reply_Cache, Zone_Reply_Cache_Len, 0xFFFF) == HAL_OK)
+        Zone_Reply_Count++;
+    else
+        Zone_Reply_Error_Count++;
 }
 
 /* USER CODE END 0 */
@@ -443,6 +557,7 @@ int main(void)
   HAL_UARTEx_ReceiveToIdle_IT(&huart4,RxData,20);
   HAL_UARTEx_ReceiveToIdle_IT(&huart1,Zone_rx,20);
   flag1=1;
+  Watchdog_Start();          /* from here on a stuck firmware resets itself */
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -450,6 +565,9 @@ int main(void)
 
   while (1)
   {
+	  WDT_KICK();
+	  Zone_Reply_Task();
+	  LCD_I2C_Recover();
 	  keyprocess();
 	  switch(DisMenu)
 	 	 	  {
@@ -493,8 +611,11 @@ int main(void)
 	 //		              if (end_byte == (0xF4 + device_id))
 						  if (end_byte ==checksum)
 						  {
+							  Sensor_Parsed_Frame_Count++;
+							  Sensor_Parsed_Last_ID = device_id;
+							  Sensor_Parsed_Last_Status = data;
 							  // Valid frame found
-							  if (sensor_index <= Total_Sensor)
+							  if (sensor_index < Total_Sensor && sensor_index < MAX_SENSORS)
 							  {
 								  sensors[sensor_index].device_id = device_id;
 								  sensors[sensor_index].data = data;
@@ -512,7 +633,7 @@ int main(void)
 						  i++;  // Not a frame start, move one byte
 					  }
 				  }
-			  Update_All_Displays();
+				  Update_All_Displays();
 				  for (int i = 0; i < Total_Sensor; i++)
 				  {
 					  switch (sensors[i].data) {
@@ -535,7 +656,10 @@ int main(void)
 //					char clear[20];
 					 total = eng + diseng + error + nocom;
 //					 void LCD_Show(uint8_t TS,uint8_t TD,uint8_t TV,uint8_t TO,uint8_t EN,uint8_t DS)
-					LCD_Show( Total_Sensor,Number_of_display, diseng, eng, error+nocom, diseng+error+nocom);
+					/* TO is total occupied sensors: sensor status 0x01 increments eng. */
+					const uint8_t total_occupied = (uint8_t)eng;
+					LCD_Show(Total_Sensor, Number_of_display, diseng, total_occupied,
+					        error + nocom, diseng + error + nocom);
 //					snprintf(maintx, sizeof(maintx), "AA01%02d%02d%02d%02d%02dFF", total, eng, diseng, error, nocom);
 //					snprintf(lcdtx, sizeof(lcdtx), "|AA|01|%02d|%02d|%02d|%02d|55|", total, eng, diseng, error); //|C|1|4|1|30-0-#u#R9|
 //					snprintf(clear, sizeof(clear), "|C|1|6|"); //|C|1|4|1|30-0-#u#R9|
@@ -547,14 +671,8 @@ int main(void)
 //					HAL_Delay(250);
 //					HAL_UART_Transmit(&huart2, (uint8_t*)lcdtx, strlen(lcdtx),0xFFFF);
 
-					if(FL.Flag.DATA_REQUEST)
-					{
-						Send_Zone_Reply(&huart1,
-								Zone_ID,
-								total,
-								sensors,diseng,eng,error,nocom);
-						FL.Flag.DATA_REQUEST=0;
-					}
+					/* Store this scan's result; it is sent by Zone_Reply_Task(). */
+					Build_Zone_Reply(Zone_ID, total, sensors, diseng, eng, error, nocom);
 
 
 
@@ -886,12 +1004,69 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
+  /* Keys are active-low: internal pull-ups so an open/noisy input can never
+     read as "pressed" (harmless if the board also has external pull-ups). */
+  GPIO_InitStruct.Pin = DN_KEY_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  HAL_GPIO_Init(DN_KEY_GPIO_Port, &GPIO_InitStruct);
+
+  GPIO_InitStruct.Pin = UP_KEY_Pin|ENT_KEY_Pin|SFT_KEY_Pin;
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
   /* USER CODE END MX_GPIO_Init_2 */
 }
 
 /* USER CODE BEGIN 4 */
 //void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+static void Process_Zone_Request_Bytes(const uint8_t *data, uint16_t length)
+{
+    for (uint16_t i = 0; i < length; i++)
+    {
+        uint8_t byte = data[i];
+
+        if (zone_request_frame_len == 0)
+        {
+            if (byte == 0xAA)
+            {
+                zone_request_frame[0] = byte;
+                zone_request_frame_len = 1;
+            }
+            continue;
+        }
+
+        zone_request_frame[zone_request_frame_len++] = byte;
+        if (zone_request_frame_len == sizeof(zone_request_frame))
+        {
+            if (zone_request_frame[0] == 0xAA &&
+                zone_request_frame[1] == (uint8_t)Zone_ID &&
+                zone_request_frame[2] == 0x80 &&
+                zone_request_frame[3] == 0xA0 &&
+                zone_request_frame[4] == 0x00 &&
+                zone_request_frame[5] == 0x00 &&
+                zone_request_frame[6] == 0x55)
+            {
+                memcpy(Zone_Request_Last, zone_request_frame, sizeof(Zone_Request_Last));
+                Zone_Request_Count++;
+                FL.Flag.DATA_REQUEST = 1;
+            }
+
+            /* Resynchronize if another frame header arrived inside this chunk. */
+            uint8_t remaining = 0;
+            for (uint8_t start = 1; start < sizeof(zone_request_frame); start++)
+            {
+                if (zone_request_frame[start] == 0xAA)
+                {
+                    remaining = (uint8_t)(sizeof(zone_request_frame) - start);
+                    memmove(zone_request_frame, &zone_request_frame[start], remaining);
+                    break;
+                }
+            }
+            zone_request_frame_len = remaining;
+        }
+    }
+}
+
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 {
 
@@ -905,10 +1080,15 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 	if (huart->Instance == UART4)
 	    {
 	        uint16_t len = Size;
+	        Sensor_Rx_Event_Count++;
+	        Sensor_Rx_Last_Length = (len > sizeof(Sensor_Rx_Last)) ? sizeof(Sensor_Rx_Last) : len;
+	        memset(Sensor_Rx_Last, 0, sizeof(Sensor_Rx_Last));
+	        memcpy(Sensor_Rx_Last, RxData, Sensor_Rx_Last_Length);
 
 	        /* Validate IDLE packet */
 	        if ((len >= 4) && (RxData[0] == 0xF5))
 	        {
+	            Sensor_Rx_F5_Packet_Count++;
 	            for (uint16_t i = 0; i < len; i++)
 	            {
 	                RxData6[rx6_wr++] = RxData[i];
@@ -925,29 +1105,36 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 	    }
 	if (huart->Instance == USART1)
 	{
-	    uint16_t len = Size;
-
-	    /* Validate packet length */
-	    if (len >4)
-	    {
-	        /* Validate frame structure */
-	        if ( Zone_rx[0] == 0xAA &&
-	        	 Zone_rx[1] == Zone_ID &&
-				 Zone_rx[2] == 0x80 &&
-				 Zone_rx[3] == 0xA0 &&
-				 Zone_rx[4] == 0x00 &&
-				 Zone_rx[5] == 0x00 &&
-				 Zone_rx[6] == 0x55 )
-	        {
-	            /* Packet is valid */
-	        	FL.Flag.DATA_REQUEST=1;
-	        }
-	    }
+	    if (Size > 0)
+	        Process_Zone_Request_Bytes(Zone_rx, Size);
 
 	    /* Restart RX */
+	    memset(Zone_rx, 0, sizeof(Zone_rx));
 	    HAL_UARTEx_ReceiveToIdle_IT(&huart1,Zone_rx,20);
 	}
 }
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART1)
+    {
+        Zone_Rx_Error_Count++;
+        zone_request_frame_len = 0;
+        memset(Zone_rx, 0, sizeof(Zone_rx));
+
+        if (huart->RxState == HAL_UART_STATE_READY &&
+            HAL_UARTEx_ReceiveToIdle_IT(&huart1, Zone_rx, sizeof(Zone_rx)) != HAL_OK)
+            Zone_Rx_Rearm_Fail_Count++;
+    }
+    else if (huart->Instance == UART4)
+    {
+		Sensor_Rx_Error_Count++;
+        memset(RxData, 0, sizeof(RxData));
+        if (huart->RxState == HAL_UART_STATE_READY)
+            HAL_UARTEx_ReceiveToIdle_IT(&huart4, RxData, sizeof(RxData));
+    }
+}
+
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim)
 {
 	timer1++;

@@ -72,6 +72,15 @@ uint8_t Master_response[5000]={0};
 volatile uint16_t Master_tx_idx = 0;
 volatile uint16_t Current_Zone = 0;
 static uint16_t idx;
+
+/* Last good reply of every zone. A zone keeps its last data on the LCD/Master
+   until it misses ZONE_MAX_MISS requests in a row, then it is dropped (00/NC). */
+#define MAX_ZONES          99
+#define ZONE_PKT_MAX       112      /* 3 header + 99 sensors + 4 totals + 0x55 = 107 */
+#define ZONE_MAX_MISS      3
+static uint8_t           Zone_Last[MAX_ZONES + 1][ZONE_PKT_MAX];
+static volatile uint8_t  Zone_Last_Len[MAX_ZONES + 1];
+static volatile uint8_t  Zone_Miss[MAX_ZONES + 1];
 /* Floor totals */
 volatile uint32_t Floor_Total_Vacant  = 0;
 volatile uint32_t Floor_Total_Vacant_Copy  = 0;
@@ -80,6 +89,7 @@ volatile uint32_t Floor_Total_Faulty  = 0;
 volatile uint32_t Floor_Total_NoComm  = 0;
 char timer1=0,timer2=0;
 static uint32_t last_update = 0;
+static uint32_t last_display_send_tick = 0;
 char flg=0;
 //char flg=0;
 
@@ -150,9 +160,13 @@ void LCD_Show(uint8_t TZ,uint8_t TD,uint8_t TV,uint8_t TO,uint8_t EN,uint8_t DS)
 
 void Update_All_Displays(void)
 {
-	if(Floor_Total_Vacant_Copy!=Floor_Total_Vacant)
+	uint32_t now = HAL_GetTick();
+	uint32_t vacant = Floor_Total_Vacant;
+	if ((Floor_Total_Vacant_Copy != vacant) ||
+	    ((uint32_t)(now - last_display_send_tick) >= 10000U))
 	{
-			Floor_Total_Vacant_Copy=Floor_Total_Vacant;
+		Floor_Total_Vacant_Copy = vacant;
+		last_display_send_tick = now;
 		char txbuf[64];
 		char clearbuf[16];
 
@@ -162,11 +176,12 @@ void Update_All_Displays(void)
 			const char *mode_str;
 			switch (Displays[d].mode)
 			{
+				case 0: mode_str = ""; break;
 				case 1: mode_str = "#u#"; break;
 				case 2: mode_str = "#d#"; break;
-				case 3: mode_str = "#r#"; break;
-				case 4: mode_str = "#l#"; break;
-				default: mode_str = "#u#"; break;
+				case 3: mode_str = "#l#"; break;
+				case 4: mode_str = "#r#"; break;
+				default: mode_str = ""; break;
 			}
 
 			/* ---------- SELECT COLOR ---------- */
@@ -187,12 +202,22 @@ void Update_All_Displays(void)
 			HAL_Delay(300);   // display clear delay
 
 			/* ---------- BUILD DISPLAY COMMAND ---------- */
-			snprintf(txbuf, sizeof(txbuf),
-					 "|C|%d|4|1|28-0-%s%c%lu|",
-					 Displays[d].id,
-					 mode_str,
-					 color_char,
-					 (unsigned long)Floor_Total_Vacant_Copy);
+			if (Displays[d].mode == 0)
+			{
+				snprintf(txbuf, sizeof(txbuf),
+						 "|C|%d|4|1|28-0-%03lu|",
+						 Displays[d].id,
+						 (unsigned long)vacant);
+			}
+			else
+			{
+				snprintf(txbuf, sizeof(txbuf),
+						 "|C|%d|4|1|28-0-%s%c%02lu|",
+						 Displays[d].id,
+						 mode_str,
+						 color_char,
+						 (unsigned long)vacant);
+			}
 
 			/* ---------- SEND TO DISPLAY ---------- */
 			HAL_UART_Transmit(&huart2,
@@ -244,6 +269,37 @@ void Flush_All_Data(void)
     Floor_Total_NoComm  = 0;
     Master_tx_idx=0;
     FL.Flag.Display_request = 0;
+}
+
+/* Rebuild Master_tx and floor totals from the last good reply of every zone. */
+void Build_Floor_Data_From_Cache(void)
+{
+    memset(Master_tx, 0, MASTER_TX_SIZE);
+    Master_tx_idx       = 0;
+    Floor_Total_Vacant  = 0;
+    Floor_Total_Engaged = 0;
+    Floor_Total_Faulty  = 0;
+    Floor_Total_NoComm  = 0;
+
+    __disable_irq();
+    for (uint16_t z = 1; z <= (uint8_t)Total_Zone && z <= MAX_ZONES; z++)
+    {
+        uint8_t len = Zone_Last_Len[z];
+        if (len == 0)
+            continue;                                   /* no valid data → zone absent (00) */
+        if ((uint32_t)Master_tx_idx + len > MASTER_TX_SIZE)
+            break;
+
+        memcpy(&Master_tx[Master_tx_idx], Zone_Last[z], len);
+        Master_tx_idx += len;
+
+        uint16_t t = 3 + Zone_Last[z][2];
+        Floor_Total_Vacant  += Zone_Last[z][t];
+        Floor_Total_Engaged += Zone_Last[z][t + 1];
+        Floor_Total_Faulty  += Zone_Last[z][t + 2];
+        Floor_Total_NoComm  += Zone_Last[z][t + 3];
+    }
+    __enable_irq();
 }
 
 void Build_Master_Response(void)
@@ -367,6 +423,7 @@ int main(void)
 	  }
 	  else
 	  {
+		  Build_Floor_Data_From_Cache();
 //		  LCD_Show(uint8_t TZ,uint8_t TD,uint8_t TV,uint8_t TO,uint8_t EN,uint8_t DS)
 		  LCD_Show(Total_Zone, Number_of_Display, Floor_Total_Vacant, Floor_Total_Engaged, Floor_Total_Faulty+Floor_Total_NoComm,Floor_Total_Vacant+Floor_Total_Faulty+Floor_Total_NoComm);
 	      Update_All_Displays();
@@ -740,23 +797,18 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 	    {
 	        uint16_t len = Size;
 
-	        if ((len > 8) &&
+	        if ((len > 8) && (len <= ZONE_PKT_MAX) &&
 	            (Zone_rx[0] == 0xAA) &&
 			     Zone_rx[1]==Current_Zone&&
+			     Current_Zone >= 1 && Current_Zone <= MAX_ZONES &&
+			     len == (uint16_t)(3 + Zone_rx[2] + 5) &&
 	            (Zone_rx[len - 1] == 0x55))
 	        {
-	            /* Copy entire valid response */
-	            memcpy(&Master_tx[Master_tx_idx], Zone_rx, len);
-	            Master_tx_idx += len;
-
-	            /* Extract floor totals */
-	            uint8_t total_sensor = Zone_rx[2];
-	            uint16_t idx = 3 + total_sensor;
-
-	            Floor_Total_Vacant  += Zone_rx[idx];
-	            Floor_Total_Engaged += Zone_rx[idx + 1];
-	            Floor_Total_Faulty  += Zone_rx[idx + 2];
-	            Floor_Total_NoComm  += Zone_rx[idx + 3];
+	            /* Save as this zone's last good data (totals are built from it
+	               in Build_Floor_Data_From_Cache). */
+	            memcpy(Zone_Last[Current_Zone], Zone_rx, len);
+	            Zone_Last_Len[Current_Zone] = (uint8_t)len;
+	            Zone_Miss[Current_Zone] = 0;
 	            FL.Flag.Zone_request=1;
 	            timer1=0;
 	            Current_Zone++;
@@ -790,6 +842,15 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim)
 	if (timer1>10)			//Every 1 sec intrrupt////
 	{
 		timer1 = 0;
+		/* No reply from this zone: keep its last data until it misses
+		   ZONE_MAX_MISS requests in a row, then drop it (shows 00/NC). */
+		if (Current_Zone >= 1 && Current_Zone <= MAX_ZONES)
+		{
+			if (Zone_Miss[Current_Zone] < 255)
+				Zone_Miss[Current_Zone]++;
+			if (Zone_Miss[Current_Zone] >= ZONE_MAX_MISS)
+				Zone_Last_Len[Current_Zone] = 0;
+		}
 		Current_Zone++;
 		if (Current_Zone > Total_Zone){
 			Current_Zone = 1;

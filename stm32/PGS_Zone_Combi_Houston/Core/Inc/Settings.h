@@ -368,7 +368,6 @@ void SetDisplay_Config(void)
         lcd.print(buf);
 
         Displays[i].mode = SetV(Displays[i].mode, 1, 0, lcd);
-        if(Displays[i].mode < 1) Displays[i].mode = 1;
         if(Displays[i].mode > 4) Displays[i].mode = 4;
         AT24C512_WriteByte(0x10 + (i * 5) + 1, Displays[i].mode);
 
@@ -429,8 +428,11 @@ void Read_data()
 	        if(Displays[i].id > 9) Displays[i].id = 9;
 
 	        Displays[i].mode = AT24C512_ReadByte(0x10 + (i * 5) + 1);
-	        if(Displays[i].mode < 1) Displays[i].mode = 1;
-	        if(Displays[i].mode > 4) Displays[i].mode = 4;
+	        if(Displays[i].mode > 4)
+	        {
+	            Displays[i].mode = 0;
+	            AT24C512_WriteByte(0x10 + (i * 5) + 1, Displays[i].mode);
+	        }
 
 	        Displays[i].color = AT24C512_ReadByte(0x10 + (i * 5) + 2);
 	        if(Displays[i].color < 1) Displays[i].color = 1;

@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IO Controller</title>
+<style>
+:root{--side:#1e293b;--side2:#0f172a;--acc:#2563eb;--bg:#f1f5f9;--card:#fff;--line:#e2e8f0;--txt:#0f172a;--mut:#64748b;--ok:#16a34a;--bad:#dc2626}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--txt);font-size:14px}
+#side{position:fixed;top:0;left:0;bottom:0;width:220px;background:var(--side);color:#cbd5e1;display:flex;flex-direction:column;z-index:5;transition:transform .2s}
+#brand{padding:18px 20px;font-weight:700;color:#fff;font-size:16px;background:var(--side2)}
+#brand small{display:block;font-weight:400;color:#94a3b8;font-size:12px;margin-top:2px}
+#nav{flex:1;overflow:auto;padding:8px 0}
+#nav a{display:block;padding:11px 22px;color:#cbd5e1;text-decoration:none;border-left:3px solid transparent}
+#nav a:hover{background:#334155}
+#nav a.on{background:#334155;color:#fff;border-left-color:#60a5fa}
+#nav .sub a{padding-left:38px;font-size:13px}
+#foot{padding:12px 20px;font-size:12px;color:#64748b}
+#main{margin-left:220px;min-height:100vh}
+#top{height:54px;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 20px;gap:12px;position:sticky;top:0;z-index:4}
+#top h1{font-size:17px;margin:0;font-weight:600}
+#menu{display:none;background:none;border:0;font-size:22px;cursor:pointer}
+#link{margin-left:auto;font-size:12px;color:var(--mut)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#cbd5e1;vertical-align:middle}
+.dot.on{background:var(--ok)}
+#page{padding:20px;max-width:1100px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:18px 20px;margin-bottom:18px}
+.card h2{font-size:16px;margin:0 0 14px;font-weight:600;display:flex;align-items:center;gap:10px}
+table{width:100%;border-collapse:collapse}
+td,th{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{color:var(--mut);font-weight:500;font-size:13px}
+.kv td:first-child{color:var(--mut);width:40%}
+.grid{display:grid;grid-template-columns:160px 1fr 160px 1fr;gap:10px 16px;align-items:center}
+.grid label{color:var(--mut)}
+input[type=text],input[type=number],input[type=password],select{width:100%;padding:7px 9px;border:1px solid #cbd5e1;border-radius:5px;font-size:14px;background:#fff}
+input:disabled{background:#f1f5f9;color:var(--mut)}
+td input[type=text]{max-width:160px}td input[type=number]{max-width:100px}td select{max-width:170px}
+.sw{position:relative;display:inline-block;width:40px;height:22px}
+.sw input{opacity:0;width:0;height:0}
+.sw span{position:absolute;inset:0;background:#cbd5e1;border-radius:22px;cursor:pointer;transition:.2s}
+.sw span:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+.sw input:checked+span{background:var(--acc)}
+.sw input:checked+span:before{transform:translateX(18px)}
+.btn{background:var(--acc);color:#fff;border:0;border-radius:5px;padding:8px 18px;font-size:14px;cursor:pointer}
+.btn.sm{padding:5px 10px;font-size:13px}
+.btn.gray{background:#64748b}.btn.red{background:var(--bad)}
+.btn:disabled{opacity:.5}
+.bar{display:flex;gap:10px;margin-top:6px}
+.pill{display:inline-block;padding:2px 9px;border-radius:10px;font-size:12px;background:#e2e8f0;color:#334155}
+.pill.on{background:#dcfce7;color:#166534}
+.hint{color:var(--mut);font-size:12px}
+.hide{display:none!important}
+#toast{position:fixed;right:20px;bottom:20px;background:#0f172a;color:#fff;padding:10px 16px;border-radius:6px;opacity:0;transition:.3s;pointer-events:none;z-index:9}
+#toast.show{opacity:1}#toast.err{background:var(--bad)}
+.meter{height:8px;background:#e2e8f0;border-radius:4px;overflow:hidden;min-width:120px}
+.meter i{display:block;height:100%;background:var(--acc)}
+@media(max-width:800px){
+ #side{transform:translateX(-100%)}#side.open{transform:none}
+ #main{margin-left:0}#menu{display:block}
+ .grid{grid-template-columns:1fr}
+ #page{padding:12px}
+ .wide{overflow-x:auto}
+}
+</style>
+</head>
+<body>
+<nav id="side">
+ <div id="brand"><span id="bname">IO Controller</span><small id="bmodel"></small></div>
+ <div id="nav">
+  <a href="#index">Index</a>
+  <a href="#input">Input</a>
+  <a href="#output">Output</a>
+  <a href="#analog">Analog</a>
+  <a href="#network">Network</a>
+  <a href="#protocol">Protocol</a>
+  <a href="#system">System</a>
+ </div>
+ <div id="foot">Houston Systems</div>
+</nav>
+<div id="main">
+ <div id="top"><button id="menu" onclick="side.classList.toggle('open')">&#9776;</button><h1 id="title">Index</h1><span id="link"><span class="dot" id="ldot"></span> <span id="ltxt">-</span></span></div>
+ <div id="page">
+
+<!-- ===================================================== Index -->
+<section id="p-index">
+ <div class="card"><h2>Device</h2><table class="kv" id="info"></table></div>
+ <div class="card"><h2>Protocols</h2><table class="kv" id="pstat"></table></div>
+</section>
+
+<!-- ===================================================== Input -->
+<section id="p-input" class="hide">
+ <div class="card"><h2>Digital inputs</h2>
+  <div class="wide"><table><thead><tr><th>#</th><th>State</th><th>Name</th><th>Invert</th><th>Action</th><th>Output</th><th>Pulse ms</th><th>Report</th></tr></thead><tbody id="ditab"></tbody></table></div>
+  <p class="hint">Action runs when the input becomes active. Follow: output = input. Toggle: push button (toggles on each press). Toggle (any change): normal on/off wall switch (toggles on every flip, so the switch and the app work together). Report: sends <b>DIn=x</b> on TCP / UDP / RS485 and updates MQTT.</p>
+  <div class="bar"><button class="btn" onclick="save(this.closest('section'))">Save</button></div>
+ </div>
+</section>
+
+<!-- ===================================================== Output -->
+<section id="p-output" class="hide">
+ <div class="card"><h2>Outputs</h2>
+  <div class="wide"><table><thead><tr><th>#</th><th>State</th><th>Name</th><th>Control</th><th>Power-on</th></tr></thead><tbody id="dotab"></tbody></table></div>
+  <p class="hint">Power-on: the output state after the power comes back. Last: the state before the power went off (saved about 3 s after the last change).</p>
+  <div class="bar"><button class="btn" onclick="save(this.closest('section'))">Save</button>
+  <button class="btn gray" onclick="doAll(1)">All on</button><button class="btn gray" onclick="doAll(0)">All off</button></div>
+ </div>
+</section>
+
+<!-- ===================================================== Analog -->
+<section id="p-analog" class="hide">
+ <div class="card"><h2>Analog inputs</h2>
+  <div class="wide"><table><thead><tr><th>#</th><th>Value</th><th>Name</th><th>Unit</th><th>Scale</th><th>Raw (0-4095)</th><th>mV at pin</th><th></th></tr></thead><tbody id="aitab"></tbody></table></div>
+  <p class="hint">Value = mV at the pin &times; Scale / 1000 (in milli-units of the unit). KC868-A16 v3, 0-5 V input: Scale 1510, unit V. 4-20 mA through a 150 &Omega; shunt: Scale 6667, unit mA.</p>
+  <div class="bar"><button class="btn" onclick="save(this.closest('section'))">Save</button></div></div>
+</section>
+
+<!-- ===================================================== Network -->
+<section id="p-network" class="hide">
+ <div class="card"><h2>LAN</h2>
+  <div class="grid">
+   <label>Device name</label><input type="text" name="dev_name" maxlength="23">
+   <label>MAC address</label><input type="text" name="mac">
+   <label>IP address</label><input type="text" name="ip">
+   <label>Netmask</label><input type="text" name="subnet">
+   <label>Gateway</label><input type="text" name="gateway">
+   <label>DHCP</label><div><label class="sw"><input type="checkbox" name="dhcp_en"><span></span></label> <span class="hint">on: address from the router; the static address above is not used</span></div>
+  </div>
+  <p class="hint">Saving restarts the controller. Every controller on one network needs its own MAC and IP. The default MAC is this board's own.</p>
+  <div class="bar"><button class="btn" onclick="save(this.closest('section'))">Save</button></div>
+ </div>
+</section>
+
+<!-- ===================================================== Protocol -->
+<section id="p-protocol" class="hide">
+ <div class="card"><h2>Tuya / Smart Life <label class="sw"><input type="checkbox" name="tuya_en"><span></span></label> <span class="pill" id="tuyast">-</span></h2>
+  <div class="grid">
+   <label>Region (server)</label><select name="tuya_region"><option value="0">China</option><option value="1">America West</option><option value="2">America East</option><option value="3">Europe Central</option><option value="4">Europe West</option><option value="5">India</option><option value="6">Singapore</option></select>
+   <label>Product ID</label><input type="text" name="tuya_pid" maxlength="39">
+   <label>Device ID</label><input type="text" name="tuya_did" maxlength="39">
+   <label>Device Secret</label><input type="password" name="tuya_secret" data-secret maxlength="39" placeholder="unchanged">
+   <label>NTP server</label><input type="text" name="ntp_server" maxlength="47">
+  </div>
+  <p class="hint">Licence values from the Tuya IoT platform. The region must be the one your Smart Life account is registered in (app: Me &rarr; Settings &rarr; Account and Security &rarr; Region).</p>
+  <div id="tuyabind"></div></div>
+
+ <div class="card"><h2>MQTT <label class="sw"><input type="checkbox" name="mqtt_en"><span></span></label></h2>
+  <div class="grid">
+   <label>Broker IP</label><input type="text" name="mqtt_ip">
+   <label>Broker port</label><input type="number" name="mqtt_port">
+   <label>Username</label><input type="text" name="mqtt_user" maxlength="23">
+   <label>Password</label><input type="password" name="mqtt_pass" data-secret maxlength="23" placeholder="unchanged">
+   <label>Client ID</label><input type="text" name="mqtt_client" maxlength="23"><span></span><span></span>
+   <label>State topic</label><input type="text" name="mqtt_state" maxlength="47">
+   <label>Command topic</label><input type="text" name="mqtt_cmd" maxlength="47">
+  </div></div>
+
+ <div class="card"><h2>HTTP Server <label class="sw"><input type="checkbox" name="http_en"><span></span></label></h2>
+  <div class="grid">
+   <label>Protocol</label><select disabled><option>URL</option></select>
+   <label>Request secret</label><input type="text" name="http_secret" maxlength="23">
+  </div>
+  <p class="hint">e.g. <code>http://&lt;ip&gt;/cmd?s=&lt;secret&gt;&amp;c=DO1=1</code></p></div>
+
+ <div class="card"><h2>TCP Server <label class="sw"><input type="checkbox" name="tcps_en"><span></span></label></h2>
+  <div class="grid">
+   <label>Protocol</label><select name="tcps_proto"><option value="0">String</option></select>
+   <label>Local port</label><input type="number" name="tcps_port">
+  </div></div>
+
+ <div class="card"><h2>TCP Client <label class="sw"><input type="checkbox" name="tcpc_en"><span></span></label></h2>
+  <div class="grid">
+   <label>Protocol</label><select name="tcpc_proto"><option value="0">String</option></select><span></span><span></span>
+   <label>Remote address</label><input type="text" name="tcpc_ip">
+   <label>Remote port</label><input type="number" name="tcpc_port">
+  </div></div>
+
+ <div class="card"><h2>UDP Server <label class="sw"><input type="checkbox" name="udps_en"><span></span></label></h2>
+  <div class="grid">
+   <label>Protocol</label><select name="udps_proto" onchange="bacVis()"><option value="0">String</option><option value="1">BACnet/IP</option></select>
+   <label id="udpl">Local port</label><input type="number" name="udps_port">
+   <label class="bac">Device name</label><input class="bac" type="text" name="bac_name" maxlength="31">
+   <label class="bac">Device instance</label><div class="bac"><input type="number" name="bac_instance" id="bacinst" style="max-width:140px"> <label class="hint"><input type="checkbox" name="bac_auto" onchange="bacVis()"> Use MAC-derived default</label></div>
+  </div>
+  <p class="hint bac">Objects: AI 1-4, BI 1-16, BO 1-16. Test with YABE (Add device, port 47808).</p></div>
+
+ <div class="card"><h2>UDP Client <label class="sw"><input type="checkbox" name="udpc_en"><span></span></label></h2>
+  <div class="grid">
+   <label>Protocol</label><select name="udpc_proto"><option value="0">String</option></select><span></span><span></span>
+   <label>Remote address</label><input type="text" name="udpc_ip">
+   <label>Remote port</label><input type="number" name="udpc_port">
+  </div></div>
+
+ <div class="card"><h2>RS485 <label class="sw"><input type="checkbox" name="rs_en"><span></span></label></h2>
+  <div class="grid">
+   <label>Protocol</label><select name="rs_proto"><option value="1">Modbus-RTU</option><option value="0">String</option></select>
+   <label>Local addr</label><input type="number" name="rs_addr" min="1" max="247">
+   <label>Baud</label><select name="rs_baud"><option>1200</option><option>2400</option><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select>
+   <label>Data bit</label><select disabled><option>8bit</option></select>
+   <label>Stop bit</label><select name="rs_stop"><option value="1">1bit</option><option value="2">2bit</option></select>
+   <label>Parity</label><select name="rs_parity"><option value="0">none</option><option value="2">odd</option><option value="1">even</option></select>
+  </div></div>
+
+ <div class="card"><h2>Modbus TCP <label class="sw"><input type="checkbox" name="mbt_en"><span></span></label></h2>
+  <div class="grid">
+   <label>Local port</label><input type="number" name="mbt_port"><span></span><span></span>
+  </div>
+  <p class="hint">Coils 0-15 = DO1-16 &middot; Discrete inputs 0-15 = DI1-16 &middot; Input registers 0-3 = AI raw, 4-7 = AI mV at pin, 8-11 = AI value &times;1000</p></div>
+
+ <div class="bar"><button class="btn" onclick="save(this.closest('section'))">Save</button></div>
+ <p class="hint">Saving restarts the controller.</p>
+</section>
+
+<!-- ===================================================== System -->
+<section id="p-system" class="hide">
+ <div class="card"><h2>Web login</h2>
+  <div class="grid">
+   <label>Username</label><input type="text" name="web_user" maxlength="23">
+   <label>New password</label><input type="password" name="web_pass" data-secret maxlength="23" placeholder="unchanged">
+  </div>
+  <div class="bar"><button class="btn" onclick="save(this.closest('.card'))">Save</button></div>
+ </div>
+ <div class="card"><h2>Maintenance</h2>
+  <div class="bar"><button class="btn gray" onclick="sys('reboot','Restart the controller?')">Restart</button>
+  <button class="btn red" onclick="sys('factory','Reset ALL settings to factory defaults (IP 192.168.1.200)?')">Factory reset</button></div>
+ </div>
+</section>
+
+ </div>
+</div>
+<div id="toast"></div>
+<script>
+var cfg={},info={},io=null,timer=null,page='index';
+var NDI=16,NDO=16,NAI=4;
+var ACT=['None','Follow','Toggle','Pulse','On','Off','Toggle (any change)'];
+var TITLES={index:'Index',input:'Input',output:'Output',analog:'Analog',network:'Network',protocol:'Protocol',system:'System'};
+function $(s){return document.querySelector(s)}
+function $$(s,r){return (r||document).querySelectorAll(s)}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function toast(t,err){var e=$('#toast');e.textContent=t;e.className='show'+(err?' err':'');clearTimeout(e._t);e._t=setTimeout(function(){e.className=''},3000)}
+function get(u){return fetch(u,{cache:'no-store'}).then(function(r){if(!r.ok)throw r.status;return r.json()})}
+function post(u,b){return fetch(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b}).then(function(r){if(!r.ok)throw r.status;return r.json()})}
+
+function fill(root){$$('[name]',root).forEach(function(el){var v=cfg[el.name];if(v===undefined)return;if(el.type==='checkbox')el.checked=!!v;else el.value=v})}
+function collect(root){var p=[];$$('[name]',root).forEach(function(el){if(el.disabled)return;if(el.hasAttribute('data-secret')&&el.value==='')return;var v=el.type==='checkbox'?(el.checked?1:0):el.value;p.push(encodeURIComponent(el.name)+'='+encodeURIComponent(v))});return p.join('&')}
+function save(root){
+ post('/api/config',collect(root)).then(function(r){
+  if(!r.ok){toast(r.err||'Error',true);return}
+  $$('[data-secret]',root).forEach(function(e){e.value=''});
+  if(r.reboot){toast('Saved. Restarting...');var ip=($('[name=dhcp_en]').checked?'':$('[name=ip]').value)||location.hostname;setTimeout(function(){location.href='http://'+ip+'/'+location.hash},7000)}
+  else{toast('Saved');load()}
+ }).catch(function(e){toast('Save failed ('+e+')',true)})
+}
+function sys(what,q){if(!confirm(q))return;post('/api/'+what,'x=1').then(function(){toast('Restarting...');setTimeout(function(){location.reload()},7000)})}
+function setDo(n,v){post('/api/do','n='+n+'&v='+v).then(showIo)}
+function doAll(v){post('/api/do','n=0&v='+v).then(showIo)}
+function bacVis(){var b=$('[name=udps_proto]').value==='1';$$('.bac').forEach(function(e){e.classList.toggle('hide',!b)});$('#udpl').textContent=b?'BACnet UDP port':'Local port';$('#bacinst').disabled=$('[name=bac_auto]').checked;if($('[name=bac_auto]').checked)$('#bacinst').value=info.bac_instance||''}
+
+function build(){
+ var h='';for(var i=1;i<=NDI;i++){var o='';for(var a=0;a<ACT.length;a++)o+='<option value="'+a+'">'+ACT[a]+'</option>';var t='';for(var d=1;d<=NDO;d++)t+='<option value="'+d+'">DO'+d+'</option>';
+  h+='<tr><td>DI'+i+'</td><td><span class="dot" id="di'+i+'"></span></td><td><input type="text" name="di'+i+'_name" maxlength="15"></td><td><label class="sw"><input type="checkbox" name="di'+i+'_invert"><span></span></label></td><td><select name="di'+i+'_action">'+o+'</select></td><td><select name="di'+i+'_target">'+t+'</select></td><td><input type="number" name="di'+i+'_pulse" min="10" max="60000"></td><td><label class="sw"><input type="checkbox" name="di'+i+'_report"><span></span></label></td></tr>'}
+ $('#ditab').innerHTML=h;
+ h='';for(i=1;i<=NDO;i++)h+='<tr><td>DO'+i+'</td><td><span class="pill" id="do'+i+'">-</span></td><td><input type="text" name="do'+i+'_name" maxlength="15"></td><td><button class="btn sm" onclick="setDo('+i+',1)">On</button> <button class="btn sm gray" onclick="setDo('+i+',0)">Off</button> <button class="btn sm gray" onclick="setDo('+i+',\'t\')">Toggle</button></td><td><select name="do'+i+'_poweron"><option value="0">Off</option><option value="1">On</option><option value="2">Last</option></select></td></tr>';
+ $('#dotab').innerHTML=h;
+ h='';for(i=1;i<=NAI;i++)h+='<tr><td>AI'+i+'</td><td><b id="aiv'+i+'">-</b> <span id="aiu'+i+'"></span></td><td><input type="text" name="ai'+i+'_name" maxlength="15"></td><td><input type="text" name="ai'+i+'_unit" maxlength="7" style="max-width:60px"></td><td><input type="number" name="ai'+i+'_scale" min="1" max="65535"></td><td id="ai'+i+'">-</td><td id="aim'+i+'">-</td><td><div class="meter"><i id="aib'+i+'" style="width:0"></i></div></td></tr>';
+ $('#aitab').innerHTML=h;
+}
+
+function showInfo(){
+ var u=info.uptime,d=Math.floor(u/86400),hh=Math.floor(u%86400/3600),mm=Math.floor(u%3600/60),ss=u%60;
+ function p(n){return n<10?'0'+n:n}
+ var rows=[['Board Model',info.model],['Software Version','v'+info.fw],['Build Date',info.build],['Serial Number',info.serial],['Uptime',(d?d+'d ':'')+p(hh)+':'+p(mm)+':'+p(ss)],['Device Name',info.name],['LAN IP',info.ip],['LAN Netmask',info.subnet],['LAN Gateway',info.gateway],['LAN MAC',info.mac],['Address',info.dhcp?'DHCP':'static'],['I/O expanders',info.io],['Settings storage',info.eeprom],['Clock (UTC)',info.time?new Date(info.time*1000).toISOString().replace('T',' ').slice(0,19):'not set']];
+ $('#info').innerHTML=rows.map(function(r){return '<tr><td>'+r[0]+'</td><td>'+esc(r[1])+'</td></tr>'}).join('');
+ var s=info.proto||{};
+ $('#pstat').innerHTML=Object.keys(s).map(function(k){var v=s[k];return '<tr><td>'+esc(k)+'</td><td><span class="pill'+(/connected|open|listening/.test(v)?' on':'')+'">'+esc(v)+'</span></td></tr>'}).join('');
+ $('#ldot').className='dot'+(info.link?' on':'');$('#ltxt').textContent=info.ip;
+ $('#tuyast').textContent=info.tuya||'-';$('#tuyast').className='pill'+(info.tuya==='connected'?' on':'');
+ var tb=$('#tuyabind');if(tb){var u=info.tuya_bind||'';if(u!==tb._u){tb._u=u;tb.innerHTML=u?'<p><b>Add to Smart Life:</b> open the app &rarr; + &rarr; Scan, and scan this code (the controller must stay online).</p><img src="/api/tuyaqr?u='+encodeURIComponent(u)+'" width="240" height="240" alt="QR"><p class="hint">'+esc(u)+'</p>':(info.tuya==='connected'?'<p class="hint">Waiting for the binding code from Tuya...</p>':'')}}
+ $('#bname').textContent=info.name;$('#bmodel').textContent=info.model+' v'+info.fw;document.title=info.name;
+}
+function showIo(x){
+ if(x&&x.di)io=x;if(!io)return;
+ for(var i=0;i<NDI;i++){var e=$('#di'+(i+1));if(e)e.className='dot'+(io.di[i]?' on':'')}
+ for(i=0;i<NDO;i++){e=$('#do'+(i+1));if(e){e.textContent=io.do[i]?'ON':'OFF';e.className='pill'+(io.do[i]?' on':'')}}
+ for(i=0;i<NAI;i++){$('#ai'+(i+1)).textContent=io.ai[i];$('#aim'+(i+1)).textContent=io.aimv[i];$('#aib'+(i+1)).style.width=(io.ai[i]/40.95)+'%';
+  $('#aiv'+(i+1)).textContent=(io.aiv[i]/1000).toFixed(2);$('#aiu'+(i+1)).textContent=cfg['ai'+(i+1)+'_unit']||''}
+}
+function poll(){
+ clearTimeout(timer);
+ var p=(page==='index'||page==='protocol')?get('/api/info').then(function(r){info=r;showInfo()}):get('/api/io').then(showIo);
+ p.catch(function(){$('#ldot').className='dot'}).then(function(){timer=setTimeout(poll,(page==='index'||page==='protocol')?3000:1000)})
+}
+function load(){return Promise.all([get('/api/config'),get('/api/info')]).then(function(r){cfg=r[0];info=r[1];showInfo();fill(document);bacVis()})}
+function route(){
+ page=(location.hash||'#index').slice(1);if(!TITLES[page])page='index';
+ $$('section').forEach(function(s){s.classList.toggle('hide',s.id!=='p-'+page)});
+ $$('#nav a').forEach(function(a){a.classList.toggle('on',a.getAttribute('href')==='#'+page)});
+ $('#title').textContent=TITLES[page];$('#side').classList.remove('open');window.scrollTo(0,0);
+ if(/input|output|analog/.test(page))fill($('#p-'+page));
+ poll();
+}
+window.onhashchange=route;
+var side=$('#side');
+build();load().then(route).catch(function(){toast('Cannot reach the controller',true)});
+</script>
+</body>
+</html>

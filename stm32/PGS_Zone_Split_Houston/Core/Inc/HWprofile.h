@@ -31,7 +31,7 @@ union{
     }Flag;
     unsigned char Flags;
 }KEY;
-union{
+volatile union{			/* written from the UART interrupt → volatile */
     struct{
     	unsigned DATA_REQUEST:1;
 
@@ -39,6 +39,13 @@ union{
     unsigned char Flags;
 }FL;
 char keystt=0;
+
+/* Independent watchdog refresh. Harmless if the watchdog is not started yet. */
+#define WDT_KICK()   (IWDG->KR = 0xAAAAU)
+
+/* Settings menu: return to main page if no key is pressed for this long. */
+#define MENU_IDLE_TIMEOUT_MS   30000U
+uint8_t Menu_Timeout = 0;
 
 typedef struct
 {
@@ -54,7 +61,7 @@ char Zone_ID=0,Number_of_display=0,Total_Sensor=0;
 DISPLAY_t Displays[MAX_DISPLAY];
 
 char DisMenu=10;
-#define PASSWORD  				8881
+#define PASSWORD  				6669	// same password as Floor / Master / Zone Combi
 #define ENTER_PASSWORD 			9
 #define MIAN_PAGE   			10
 #define SET_ZONE_ID     		11
@@ -68,11 +75,12 @@ const char* mode_to_str(uint8_t mode)
 {
     switch (mode)
     {
+        case 0: return "";
         case 1: return "#u#";
         case 2: return "#d#";
-        case 3: return "#r#";
-        case 4: return "#l#";
-        default: return "#u#";
+        case 3: return "#l#";
+        case 4: return "#r#";
+        default: return "";
     }
 }
 char color_to_char(uint8_t color)

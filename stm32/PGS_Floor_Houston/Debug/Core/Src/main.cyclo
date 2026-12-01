@@ -1,5 +1,5 @@
-../Core/Inc/HWprofile.h:74:13:const char* mode_to_str(uint8_t)	5
-../Core/Inc/HWprofile.h:85:6:char color_to_char(uint8_t)	5
+../Core/Inc/HWprofile.h:74:13:const char* mode_to_str(uint8_t)	6
+../Core/Inc/HWprofile.h:86:6:char color_to_char(uint8_t)	5
 ../Core/Inc/Read_key.h:14:15:unsigned char ReadKeyStt()	5
 ../Core/Inc/Read_key.h:25:15:unsigned char ReadKey(unsigned char)	2
 ../Core/Inc/Read_key.h:41:6:void keyprocess()	9
@@ -16,26 +16,27 @@
 ../Core/Inc/Settings.h:255:6:void setFloorID()	3
 ../Core/Inc/Settings.h:272:6:void set_no_Display()	3
 ../Core/Inc/Settings.h:290:6:void SetTotal_Zone()	3
-../Core/Inc/Settings.h:348:6:void SetDisplay_Config()	7
-../Core/Inc/Settings.h:414:6:void Read_data()	11
-../Core/Src/main.cc:109:6:void DWT_Init()	1
-../Core/Src/main.cc:119:6:void LCD_Show(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t)	3
-../Core/Src/main.cc:151:6:void Update_All_Displays()	9
-../Core/Src/main.cc:208:6:void Zone_Request_Task()	2
-../Core/Src/main.cc:237:6:void Flush_All_Data()	1
-../Core/Src/main.cc:249:6:void Build_Master_Response()	1
-../Core/Src/main.cc:285:5:int main()	9
-../Core/Src/main.cc:428:6:void SystemClock_Config()	3
-../Core/Src/main.cc:476:13:void MX_I2C1_Init()	2
-../Core/Src/main.cc:510:13:void MX_I2C3_Init()	2
-../Core/Src/main.cc:544:13:void MX_TIM3_Init()	4
-../Core/Src/main.cc:589:13:void MX_UART4_Init()	2
-../Core/Src/main.cc:622:13:void MX_USART1_UART_Init()	2
-../Core/Src/main.cc:655:13:void MX_USART2_UART_Init()	2
-../Core/Src/main.cc:686:13:void MX_DMA_Init()	1
-../Core/Src/main.cc:704:13:void MX_GPIO_Init()	1
-../Core/Src/main.cc:736:6:void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef*, uint16_t)	15
-../Core/Src/main.cc:786:6:void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef*)	4
-../Core/Src/main.cc:807:6:void Error_Handler()	1
-../Core/Src/main.cc:816:1:void __static_initialization_and_destruction_0()	1
-../Core/Src/main.cc:816:1:cc)	1
+../Core/Inc/Settings.h:348:6:void SetDisplay_Config()	6
+../Core/Inc/Settings.h:413:6:void Read_data()	10
+../Core/Src/main.cc:119:6:void DWT_Init()	1
+../Core/Src/main.cc:129:6:void LCD_Show(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t)	3
+../Core/Src/main.cc:161:6:void Update_All_Displays()	13
+../Core/Src/main.cc:233:6:void Zone_Request_Task()	2
+../Core/Src/main.cc:262:6:void Flush_All_Data()	1
+../Core/Src/main.cc:275:6:void Build_Floor_Data_From_Cache()	5
+../Core/Src/main.cc:305:6:void Build_Master_Response()	1
+../Core/Src/main.cc:341:5:int main()	9
+../Core/Src/main.cc:485:6:void SystemClock_Config()	3
+../Core/Src/main.cc:533:13:void MX_I2C1_Init()	2
+../Core/Src/main.cc:567:13:void MX_I2C3_Init()	2
+../Core/Src/main.cc:601:13:void MX_TIM3_Init()	4
+../Core/Src/main.cc:646:13:void MX_UART4_Init()	2
+../Core/Src/main.cc:679:13:void MX_USART1_UART_Init()	2
+../Core/Src/main.cc:712:13:void MX_USART2_UART_Init()	2
+../Core/Src/main.cc:743:13:void MX_DMA_Init()	1
+../Core/Src/main.cc:761:13:void MX_GPIO_Init()	1
+../Core/Src/main.cc:793:6:void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef*, uint16_t)	19
+../Core/Src/main.cc:838:6:void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef*)	9
+../Core/Src/main.cc:868:6:void Error_Handler()	1
+../Core/Src/main.cc:877:1:void __static_initialization_and_destruction_0()	1
+../Core/Src/main.cc:877:1:cc)	1
