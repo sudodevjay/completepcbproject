@@ -95,6 +95,12 @@ typedef struct
 } FloorStats_t;
 
 FloorStats_t Floor_stats[100];
+
+/* Floor no-communication tracking (FN on LCD). A floor is counted as
+   no-communication after FLOOR_MAX_MISS consecutive request timeouts;
+   any valid reply resets its counter. */
+#define FLOOR_MAX_MISS     3
+static volatile uint8_t Floor_Miss[101];
 //char flg=0;
 
 /* USER CODE END PV */
@@ -131,7 +137,7 @@ void DWT_Init(void)
 }
 
 void LCD_Show(uint8_t TZ, uint8_t TD, uint32_t TV, uint32_t TO,
-              uint32_t NC, uint32_t DS)
+              uint32_t NC, uint32_t FN)
 {
     char buf[21];
 
@@ -162,9 +168,9 @@ void LCD_Show(uint8_t TZ, uint8_t TD, uint32_t TV, uint32_t TO,
     lcd.print("                    ");
     lcd.setCursor(0, 3);
     snprintf(buf, sizeof(buf),
-             "TO=%02lu NC=%02lu DS=%02lu",
+             "TO=%02lu NC=%02lu FN=%02lu",
              (unsigned long)TO, (unsigned long)NC,
-             (unsigned long)DS);
+             (unsigned long)FN);
     lcd.print(buf);
 }
 
@@ -506,9 +512,13 @@ int main(void)
 	      uint32_t total_engaged = 0;
 	      uint32_t total_faulty = 0;
 	      uint32_t total_nocomm = 0;
+	      uint32_t floor_nocomm = 0;   /* floors in no-communication (FN) */
 
 	      for (uint8_t floor = 0; floor < Total_Floor && floor < 100; floor++)
 	      {
+	          if (Floor_Miss[floor + 1] >= FLOOR_MAX_MISS)
+	              floor_nocomm++;
+
 	          if (Floor_stats[floor].ID == (uint8_t)(floor + 1))
 	          {
 	              total_vacant += Floor_stats[floor].vacant;
@@ -520,7 +530,7 @@ int main(void)
 
 	      LCD_Show(Total_Floor, Number_of_Display, total_vacant,
 	               total_engaged, total_nocomm,
-	               total_vacant + total_faulty + total_nocomm);
+	               floor_nocomm);
       Update_All_Displays(total_vacant);
 	      last_display_refresh = HAL_GetTick();
 	      display_refresh_pending = 0;
@@ -928,6 +938,7 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 				    Floor_stats[Current_Floor - 1].engaged = engaged;
 				    Floor_stats[Current_Floor - 1].faulty = faulty;
 				    Floor_stats[Current_Floor - 1].nocomm = nocomm;
+				    Floor_Miss[Current_Floor] = 0;   /* floor communicating */
 				}
 	            FL.Flag.Zone_request=1;
 	            timer1=0;
@@ -971,6 +982,10 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim)
 		}
 		else
 		{
+			/* No reply from this floor within timeout */
+			if (Current_Floor >= 1 && Current_Floor <= 100 &&
+			    Floor_Miss[Current_Floor] < 255)
+				Floor_Miss[Current_Floor]++;
 			Current_Floor++;
 			if (Current_Floor > Total_Floor)
 			{

@@ -18,25 +18,25 @@
 ../Core/Inc/Settings.h:290:6:void SetTotal_Floor()	16	static
 ../Core/Inc/Settings.h:348:6:void SetDisplay_Config()	32	static
 ../Core/Inc/Settings.h:413:6:void Read_data()	24	static
-../Core/Src/main.cc:123:6:void DWT_Init()	4	static
-../Core/Src/main.cc:133:6:void LCD_Show(uint8_t, uint8_t, uint32_t, uint32_t, uint32_t, uint32_t)	56	static
-../Core/Src/main.cc:227:6:void Update_All_Displays(uint32_t)	128	static
-../Core/Src/main.cc:296:6:void Zone_Request_Task()	16	static
-../Core/Src/main.cc:325:6:void Flush_All_Data()	8	static
-../Core/Src/main.cc:337:6:void Build_Master_Response()	8	static
-../Core/Src/main.cc:367:6:void format_fixed(char*, long int, int, int)	72	static
-../Core/Src/main.cc:407:5:int main()	40	static
-../Core/Src/main.cc:580:6:void SystemClock_Config()	88	static
-../Core/Src/main.cc:628:13:void MX_I2C1_Init()	8	static
-../Core/Src/main.cc:662:13:void MX_I2C3_Init()	8	static
-../Core/Src/main.cc:696:13:void MX_TIM3_Init()	32	static
-../Core/Src/main.cc:741:13:void MX_UART4_Init()	8	static
-../Core/Src/main.cc:774:13:void MX_USART1_UART_Init()	8	static
-../Core/Src/main.cc:807:13:void MX_USART2_UART_Init()	8	static
-../Core/Src/main.cc:838:13:void MX_DMA_Init()	16	static
-../Core/Src/main.cc:856:13:void MX_GPIO_Init()	48	static
-../Core/Src/main.cc:888:6:void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef*, uint16_t)	32	static
-../Core/Src/main.cc:960:6:void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef*)	16	static
-../Core/Src/main.cc:994:6:void Error_Handler()	4	static,ignoring_inline_asm
-../Core/Src/main.cc:1003:1:void __static_initialization_and_destruction_0()	16	static
-../Core/Src/main.cc:1003:1:cc)	8	static
+../Core/Src/main.cc:129:6:void DWT_Init()	4	static
+../Core/Src/main.cc:139:6:void LCD_Show(uint8_t, uint8_t, uint32_t, uint32_t, uint32_t, uint32_t)	56	static
+../Core/Src/main.cc:233:6:void Update_All_Displays(uint32_t)	128	static
+../Core/Src/main.cc:302:6:void Zone_Request_Task()	16	static
+../Core/Src/main.cc:331:6:void Flush_All_Data()	8	static
+../Core/Src/main.cc:343:6:void Build_Master_Response()	8	static
+../Core/Src/main.cc:373:6:void format_fixed(char*, long int, int, int)	72	static
+../Core/Src/main.cc:413:5:int main()	48	static
+../Core/Src/main.cc:590:6:void SystemClock_Config()	88	static
+../Core/Src/main.cc:638:13:void MX_I2C1_Init()	8	static
+../Core/Src/main.cc:672:13:void MX_I2C3_Init()	8	static
+../Core/Src/main.cc:706:13:void MX_TIM3_Init()	32	static
+../Core/Src/main.cc:751:13:void MX_UART4_Init()	8	static
+../Core/Src/main.cc:784:13:void MX_USART1_UART_Init()	8	static
+../Core/Src/main.cc:817:13:void MX_USART2_UART_Init()	8	static
+../Core/Src/main.cc:848:13:void MX_DMA_Init()	16	static
+../Core/Src/main.cc:866:13:void MX_GPIO_Init()	48	static
+../Core/Src/main.cc:898:6:void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef*, uint16_t)	32	static
+../Core/Src/main.cc:971:6:void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef*)	16	static
+../Core/Src/main.cc:1009:6:void Error_Handler()	4	static,ignoring_inline_asm
+../Core/Src/main.cc:1018:1:void __static_initialization_and_destruction_0()	16	static
+../Core/Src/main.cc:1018:1:cc)	8	static

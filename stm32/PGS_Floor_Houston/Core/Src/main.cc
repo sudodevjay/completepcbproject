@@ -87,7 +87,16 @@ volatile uint32_t Floor_Total_Vacant_Copy  = 0;
 volatile uint32_t Floor_Total_Engaged = 0;
 volatile uint32_t Floor_Total_Faulty  = 0;
 volatile uint32_t Floor_Total_NoComm  = 0;
+volatile uint32_t Floor_Zone_NoComm   = 0;   /* zones in no-communication (ZN on LCD) */
 char timer1=0,timer2=0;
+/* Zone reply timeout (ms). Zone controller can be busy up to ~3-4 s
+   (sensor scan + display update) before it answers a request. */
+#define ZONE_REPLY_TIMEOUT_MS   5000U
+/* LCD / displays / master data are refreshed at least this often (ms),
+   even while a zone scan cycle is still running. */
+#define FLOOR_REFRESH_MS        10000U
+static volatile uint32_t zone_req_tick = 0;
+static uint32_t last_floor_refresh = 0;
 static uint32_t last_update = 0;
 static uint32_t last_display_send_tick = 0;
 char flg=0;
@@ -126,7 +135,7 @@ void DWT_Init(void)
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 }
 
-void LCD_Show(uint8_t TZ,uint8_t TD,uint8_t TV,uint8_t TO,uint8_t EN,uint8_t DS)
+void LCD_Show(uint8_t TZ,uint8_t TD,uint8_t TV,uint8_t TO,uint8_t EN,uint8_t ZN)
 {
     char buf[21];
 
@@ -153,8 +162,8 @@ void LCD_Show(uint8_t TZ,uint8_t TD,uint8_t TV,uint8_t TO,uint8_t EN,uint8_t DS)
     /* -------- Line 4 -------- */
     lcd.setCursor(0, 3);
     snprintf(buf, sizeof(buf),
-             "TO=%02d E/N=%02d DS=%02d",
-             TO, EN, DS);
+             "TO=%02d E/N=%02d ZN=%02d",
+             TO, EN, ZN);
     lcd.print(buf);
 }
 
@@ -248,8 +257,11 @@ void Zone_Request_Task(void)
         HAL_Delay(10);   // ✅ small inter-request gap
         HAL_UART_Transmit(&huart4, tx_frame, 7, 100);
 
-        /* Clear request flag */
+        /* Clear request flag (FL.Flag is a bitfield shared with ISRs) */
+        __disable_irq();
         FL.Flag.Zone_request = 0;
+        zone_req_tick = HAL_GetTick();   /* start reply timeout */
+        __enable_irq();
         timer1=0;
         /* Increment zone */
 //        Current_Zone++;
@@ -268,7 +280,40 @@ void Flush_All_Data(void)
     Floor_Total_Faulty  = 0;
     Floor_Total_NoComm  = 0;
     Master_tx_idx=0;
+    __disable_irq();
     FL.Flag.Display_request = 0;
+    __enable_irq();
+}
+
+/* No reply from the current zone within ZONE_REPLY_TIMEOUT_MS: keep its
+   last data until it misses ZONE_MAX_MISS requests in a row, then drop it
+   (shows 00/NC), and move on to the next zone. */
+void Zone_Timeout_Task(void)
+{
+    if (FL.Flag.Zone_request || FL.Flag.Display_request)
+        return;
+    if ((uint32_t)(HAL_GetTick() - zone_req_tick) < ZONE_REPLY_TIMEOUT_MS)
+        return;
+
+    __disable_irq();
+    /* Re-check: a reply may have arrived just now */
+    if (!FL.Flag.Zone_request && !FL.Flag.Display_request)
+    {
+        if (Current_Zone >= 1 && Current_Zone <= MAX_ZONES)
+        {
+            if (Zone_Miss[Current_Zone] < 255)
+                Zone_Miss[Current_Zone]++;
+            if (Zone_Miss[Current_Zone] >= ZONE_MAX_MISS)
+                Zone_Last_Len[Current_Zone] = 0;
+        }
+        Current_Zone++;
+        if (Current_Zone > Total_Zone){
+            Current_Zone = 1;
+            FL.Flag.Display_request=1;
+        }
+        FL.Flag.Zone_request=1; //time out zone request
+    }
+    __enable_irq();
 }
 
 /* Rebuild Master_tx and floor totals from the last good reply of every zone. */
@@ -280,13 +325,17 @@ void Build_Floor_Data_From_Cache(void)
     Floor_Total_Engaged = 0;
     Floor_Total_Faulty  = 0;
     Floor_Total_NoComm  = 0;
+    Floor_Zone_NoComm   = 0;
 
     __disable_irq();
     for (uint16_t z = 1; z <= (uint8_t)Total_Zone && z <= MAX_ZONES; z++)
     {
         uint8_t len = Zone_Last_Len[z];
         if (len == 0)
+        {
+            Floor_Zone_NoComm++;                        /* zone not communicating (ZN) */
             continue;                                   /* no valid data → zone absent (00) */
+        }
         if ((uint32_t)Master_tx_idx + len > MASTER_TX_SIZE)
             break;
 
@@ -420,12 +469,17 @@ int main(void)
 	  if (!FL.Flag.Display_request)
 	  {
 	      Zone_Request_Task();
+	      Zone_Timeout_Task();
 	  }
-	  else
+	  /* Refresh at end of every scan cycle, and at least every 10 s from the
+	     latest zone data even while the scan cycle is still running. */
+	  if (FL.Flag.Display_request ||
+	      ((uint32_t)(HAL_GetTick() - last_floor_refresh) >= FLOOR_REFRESH_MS))
 	  {
+		  last_floor_refresh = HAL_GetTick();
 		  Build_Floor_Data_From_Cache();
-//		  LCD_Show(uint8_t TZ,uint8_t TD,uint8_t TV,uint8_t TO,uint8_t EN,uint8_t DS)
-		  LCD_Show(Total_Zone, Number_of_Display, Floor_Total_Vacant, Floor_Total_Engaged, Floor_Total_Faulty+Floor_Total_NoComm,Floor_Total_Vacant+Floor_Total_Faulty+Floor_Total_NoComm);
+//		  LCD_Show(uint8_t TZ,uint8_t TD,uint8_t TV,uint8_t TO,uint8_t EN,uint8_t ZN)
+		  LCD_Show(Total_Zone, Number_of_Display, Floor_Total_Vacant, Floor_Total_Engaged, Floor_Total_Faulty+Floor_Total_NoComm,Floor_Zone_NoComm);
 	      Update_All_Displays();
 	      Build_Master_Response();
 	      Flush_All_Data();
@@ -433,7 +487,9 @@ int main(void)
 	if( FL.Flag.Master_request)
 	{
 		HAL_UART_Transmit(&huart1,(uint8_t *)Master_response,idx,0xFFFF);
+		__disable_irq();
 		 FL.Flag.Master_request=0;
+		__enable_irq();
 	}
 //	  if(flag1)
 //	  {
@@ -838,26 +894,8 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim)
 {
 	//	timer2++;
-	if(!FL.Flag.Zone_request)timer1++;
-	if (timer1>10)			//Every 1 sec intrrupt////
-	{
-		timer1 = 0;
-		/* No reply from this zone: keep its last data until it misses
-		   ZONE_MAX_MISS requests in a row, then drop it (shows 00/NC). */
-		if (Current_Zone >= 1 && Current_Zone <= MAX_ZONES)
-		{
-			if (Zone_Miss[Current_Zone] < 255)
-				Zone_Miss[Current_Zone]++;
-			if (Zone_Miss[Current_Zone] >= ZONE_MAX_MISS)
-				Zone_Last_Len[Current_Zone] = 0;
-		}
-		Current_Zone++;
-		if (Current_Zone > Total_Zone){
-			Current_Zone = 1;
-			FL.Flag.Display_request=1;
-		}
-		FL.Flag.Zone_request=1; //time out zone request
-	}
+	/* Zone reply timeout is now handled in Zone_Timeout_Task() (main loop,
+	   ZONE_REPLY_TIMEOUT_MS). TIM3 tick is ~1.125 s, too coarse for it. */
 }
 /* USER CODE END 4 */
 
