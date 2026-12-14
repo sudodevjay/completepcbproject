@@ -2307,7 +2307,7 @@ unsigned int psw=0x0000;
  8001204:	f7ff faab 	bl	800075e <_ZN17LiquidCrystal_I2C5clearEv>
 	if(psw==PASSWORD)
  8001208:	687b      	ldr	r3, [r7, #4]
- 800120a:	f641 220d 	movw	r2, #6669	@ 0x1a0d
+ 800120a:	f242 22b1 	movw	r2, #8881	@ 0x22b1
  800120e:	4293      	cmp	r3, r2
  8001210:	d103      	bne.n	800121a <_Z6SetPSWv+0x52>
 	{

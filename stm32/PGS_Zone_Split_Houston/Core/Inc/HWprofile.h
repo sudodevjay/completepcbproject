@@ -61,7 +61,7 @@ char Zone_ID=0,Number_of_display=0,Total_Sensor=0;
 DISPLAY_t Displays[MAX_DISPLAY];
 
 char DisMenu=10;
-#define PASSWORD  				6669	// same password as Floor / Master / Zone Combi
+#define PASSWORD  				8881
 #define ENTER_PASSWORD 			9
 #define MIAN_PAGE   			10
 #define SET_ZONE_ID     		11
